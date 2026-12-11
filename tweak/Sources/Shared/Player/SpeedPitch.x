@@ -2272,8 +2272,8 @@ void SGPlayerSetGain(float gain) {
         static int logged;
         if (logged++ < 1) SGLog(@"audio: Spotify's output was not reached, the gain cannot apply");
     }
-    storeFloat(&sg_sleepLevelBits, fmaxf(0, fminf(gain, 1)));
-    bumpControlGen();
+    unsigned bits = SGOutputBits(fmaxf(0, fminf(gain, 1)));
+    if (atomic_exchange(&sg_sleepLevelBits, bits) != bits) bumpControlGen();
 }
 
 void SGPlayerSetHoldMuted(BOOL muted) {
@@ -2452,6 +2452,12 @@ BOOL SGPlayerSetDemandWatcher(SGPlayerOutputWatcher watcher, BOOL on) {
     }
     if (position < 0 || atomic_load(&sg_remoteClock)) return position;
     CFAbsoluteTime stamp = self.timestamp.timeIntervalSinceReferenceDate;
+    if (!(atomic_load(&sg_workMask) & kWorkClock)) {
+        os_unfair_lock_lock(&sg_clockLock);
+        BOOL alreadySeen = !sg_clock.on && !sg_clock.armed && stamp <= sg_lastReport.stamp;
+        os_unfair_lock_unlock(&sg_clockLock);
+        if (alreadySeen) return position;
+    }
     // Spotify's own, from the position it counted: Sing's positionAsOfTimestamp has its lead taken off, which
     // turning Sing on or off would show as a seek.
     double speed = self.isPaused ? 0 : self.playbackSpeed, asOf = position - (CFAbsoluteTimeGetCurrent() - stamp) * speed;

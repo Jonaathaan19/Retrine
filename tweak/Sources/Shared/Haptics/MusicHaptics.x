@@ -393,17 +393,20 @@ static void stopRumble(NSTimeInterval at) {
     sg_rumbling = NO;
 }
 
+static BOOL hasHaptics(void) {
+    static BOOL supported;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        supported = CHHapticEngine.capabilitiesForHardware.supportsHaptics;
+        if (!supported) SGLog(@"music haptics: this device has no Taptic Engine for Core Haptics");
+    });
+    return supported;
+}
+
 static BOOL startEngine(void) {
-    static BOOL supported, checked;
     handleEngineStopped(nil);
     if (!atomic_load(&sg_listening) || atomic_load(&sg_interrupted) || sg_engineStopping ||
         sg_stopRequested || sg_batchFailed || hostSeconds(mach_absolute_time()) < sg_retryAt) return NO;
-    if (!checked) {
-        checked = YES;
-        supported = CHHapticEngine.capabilitiesForHardware.supportsHaptics;
-        if (!supported) SGLog(@"music haptics: this device has no Taptic Engine for Core Haptics");
-    }
-    if (!supported) return NO;
     NSError *error = nil;
     if (!sg_engine) {
         // Spotify's own session rather than a new one, and haptics only, so nothing touches its audio.
@@ -667,7 +670,7 @@ static void readLatency(void) {
 }
 
 static void updateListening(void) {
-    BOOL listening = SGMusicHapticsOn() && atomic_load(&sg_active) && !atomic_load(&sg_systemCovers) && !atomic_load(&sg_interrupted);
+    BOOL listening = SGMusicHapticsOn() && atomic_load(&sg_active) && !atomic_load(&sg_systemCovers) && !atomic_load(&sg_interrupted) && hasHaptics();
     if (atomic_load(&sg_listening) == listening) return;
     if (listening) {
         if (!SGPlayerSetDemandWatcher(listenTo, YES)) {

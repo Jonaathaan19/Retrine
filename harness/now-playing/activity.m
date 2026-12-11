@@ -84,8 +84,9 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
 @interface SGLiveActivityBridge : NSObject
 @end
 @implementation SGLiveActivityBridge
-+ (BOOL)isShowing { probes++; return showing; }
-+ (NSDate *)startedAt { return started ?: NSDate.activityDate; }
++ (NSString *)showingID { probes++; return showing ? @"activity" : nil; }
++ (BOOL)isShowing { return [self showingID] != nil; }
++ (NSDate *)startedAtFor:(NSString *)identifier { return [identifier isEqual:@"activity"] ? started ?: NSDate.activityDate : nil; }
 + (BOOL)canStart { return YES; }
 + (void)end { if (virtualClock) { ends++; showing = NO; } }
 + (void)endBeforeExit {}
@@ -97,7 +98,7 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
          translation:(NSString *)translation cover:(NSData *)cover textSize:(NSInteger)textSize
            alignment:(NSInteger)alignment noLyrics:(BOOL)noLyrics withoutLyrics:(NSInteger)withoutLyrics
              colors:(NSInteger)colors accent:(NSString *)accent progressBar:(BOOL)progressBar explicitBadge:(BOOL)explicitBadge
-          staleAfter:(NSTimeInterval)staleAfter {
+          staleAfter:(NSTimeInterval)staleAfter showing:(NSString *)identifier {
     sentExplicitBadge = explicitBadge;
     sentStaleAfter = staleAfter;
     sentLine = line;

@@ -1343,7 +1343,7 @@ static void readHeat(void) {
 // handed over than the lead holds, and its clock stays at 0 until its first frame plays rather than running on from the
 // title change.
 - (double)position {
-    if (sg_rawPosition) return %orig;
+    if (sg_rawPosition || !atomic_load_explicit(&sg_engine, memory_order_acquire)) return %orig;
     double position = rawPosition(self);
     if (position < 0) return position;
     double lead = SGSingLeadOf(self);

@@ -351,7 +351,7 @@ static void applyEffect(SGDSPEngine *engine, NSString *effect) {
         what = [NSString stringWithFormat:@"reverb %@, %@", onOff(on), choice(SGDSPReverbPresetNames(), SGKeyDSPReverbPreset)];
     } else if ([effect isEqualToString:SGKeyDSPStereoWide]) {
         double level = SGDSPNumber(SGKeyDSPStereoWideLevel);
-        SGDSPEngineSetStereoWide(engine, on, level);
+        SGDSPEngineSetStereoWide(engine, on && level != 50, level);
         what = [NSString stringWithFormat:@"stereo widening %@, %.0f%%", onOff(on), level];
     } else if ([effect isEqualToString:SGKeyDSPCrossfeed]) {
         SGDSPEngineSetCrossfeed(engine, on, (int)SGDSPNumber(SGKeyDSPCrossfeedMode));

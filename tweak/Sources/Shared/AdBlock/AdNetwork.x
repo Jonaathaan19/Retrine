@@ -530,7 +530,6 @@ static BOOL holds(NSURLSessionTask *task, NSData *data) {
 static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *session, NSURLSessionTask *task, NSError *error, void (^finish)(NSError *)) {
     if (completeAd(delegate, session, task, finish)) return;
     NSURL *url = task.currentRequest.URL;
-    NSString *path = url.path.lowercaseString ?: @"";
     if (isMessage(url)) {
         static char kTerminalDelegates, kFinishingThread;
         BOOL forward;
@@ -562,6 +561,7 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     }
     SGNet kind = classify(task);
     countRequest(task, kind == SGNetBlock);
+    NSString *path = kind == SGNetBlock || kind == SGNetPatch ? (url.path.lowercaseString ?: @"") : nil;
     switch (kind) {
         case SGNetBlock:
             SGLog(@"answered %@ empty", path);
@@ -701,12 +701,18 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
 %group TaskRequests
 %hook NSURLSessionTask
 - (void)resume {
+    BOOL checkPremium = premium && elapsed() > 30;
+    if (!ads && !checkPremium) {
+        %orig;
+        return;
+    }
     NSURL *url = self.currentRequest.URL ?: self.originalRequest.URL;
-    NSString *host = url.host.lowercaseString ?: @"", *path = url.path.lowercaseString ?: @"";
-    BOOL spotify = has(host, @"spotify") || has(host, @"spclient");
+    BOOL ad = ads && (taskKind(self, url) & kAd);
+    NSString *host = ad || checkPremium ? (url.host.lowercaseString ?: @"") : nil;
+    BOOL spotify = checkPremium && (has(host, @"spotify") || has(host, @"spclient"));
+    NSString *path = ad || spotify ? (url.path.lowercaseString ?: @"") : nil;
     // EeveeSpotifyReincarnated 350aa15, with Hide ads independent of Spoof Premium.
-    if ((ads && (taskKind(self, url) & kAd)) ||
-        (premium && spotify && elapsed() > 30 &&
+    if (ad || (spotify &&
          (has(path, @"deletetoken") || has(path, @"signup/public") || has(path, @"pses/screenconfig")
           || isCustomize(path) || has(host, @"apresolve")))) {
         countRequest(self, YES);
@@ -725,11 +731,11 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
 // go out without the question, and the server always answers in full; on 9.2 the attributes and remote
 // config that replaced customize do too.
 static NSURLRequest *unconditional(NSURLRequest *request) {
+    if (![request valueForHTTPHeaderField:@"If-None-Match"] && ![request valueForHTTPHeaderField:@"If-Modified-Since"]) return nil;
     NSString *host = request.URL.host.lowercaseString ?: @"";
     if (!(has(host, @"spotify") || has(host, @"spclient"))) return nil;
     NSString *path = request.URL.path.lowercaseString ?: @"";
     if (!(isBootstrap(path) || isCustomize(path) || (premiumSplit && isSplitConfig(path)))) return nil;
-    if (![request valueForHTTPHeaderField:@"If-None-Match"] && ![request valueForHTTPHeaderField:@"If-Modified-Since"]) return nil;
     NSMutableURLRequest *plain = [request mutableCopy];
     [plain setValue:nil forHTTPHeaderField:@"If-None-Match"];
     [plain setValue:nil forHTTPHeaderField:@"If-Modified-Since"];

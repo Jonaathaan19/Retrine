@@ -6,7 +6,7 @@
 // (Shared/LiveActivity), and the card reads it back.
 //
 // It lasts until it is up or canceled, or Spotify quits; nothing is stored but the fade's length. While one
-// is set a timer checks it four times a second, on the main thread, playing or paused.
+// is set, known deadlines sleep until the fade; the fade samples on a quarter-second grid.
 //
 // Threading: main thread only.
 #import <Foundation/Foundation.h>
@@ -40,6 +40,9 @@ NSDate *SGSleepTimerEnd(void);
 void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds);
 // Moves an SGSleepTimerAtTime timer's end `seconds` on; starts one from now when none is set or another kind is.
 void SGSleepTimerAdd(NSTimeInterval seconds);
+
+// Time before a playing timer needs another sample. A report can shorten the wait.
+NSTimeInterval SGSleepTimerPutOff(NSTimeInterval left, NSTimeInterval boundary, double speed);
 
 // What the timer goes by, here for harness/sleep-timer to check on the Mac.
 //

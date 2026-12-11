@@ -29,7 +29,7 @@ func makeState(explicit: Bool, line: String = "lyrics", cover: Data? = nil) -> S
         tint: nil, trackStart: nil, trackEnd: nil, pausedAt: nil, translation: nil,
         cover: cover, textSize: 1, alignment: 1, noLyrics: false, withoutLyrics: 0,
         colors: 0, accent: nil, progressBar: true, explicitBadge: explicit,
-        staleAfter: 60
+        staleAfter: 60, showing: nil
     ) else {
         fputs("FAIL activity state: could not fit payload\n", stderr)
         exit(1)

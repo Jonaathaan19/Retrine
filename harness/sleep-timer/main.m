@@ -469,6 +469,9 @@ int main(void) {
         sg_player.state.sleepTimer = spotifyTimer(1, 10);
         runFor(0.4);
         CHECK(sg_gain == 1, "the mod's own timer running (300 s): it has the gain, Spotify's is not faded");
+        asks = sg_playerAsks;
+        HarnessClockAdvance(1);
+        CHECK(asks == sg_playerAsks, "Spotify's fade does not poll while the mod owns gain");
         SGSetSleepTimer(SGSleepTimerOff, 0);
         runFor(0.4);
         CHECK(sg_gain < 0.1f, "the mod's own canceled: Spotify's, 10 s on, is faded");

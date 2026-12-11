@@ -605,19 +605,21 @@ void SGRHomeMeasureAgain(UIView *view) {
         }
     }
     BOOL collapsed = objc_getAssociatedObject(cell, &kCollapsedKey) != nil;
+    static NSMutableSet<NSString *> *loggedKinds[SGRHomeKindDrop + 1];
+    BOOL log = SGLogFirst(&loggedKinds[kind], rootName ?: @"no root");
     if (kind == SGRHomeKindDrop) {
         SGRCollapseCell(cell, MAX(1, result.size.height), &kCollapsedKey);
         result.size = CGSizeMake(result.size.width, 0);
-        SGLogOnce(&sg_loggedMessages, [@"dropped a section of " stringByAppendingString:rootName], kLogFormat);
+        if (log) SGLog(@"redesign home: dropped a section of %@", rootName);
     } else if (kind == SGRHomeKindKeep) {
         // Cells are reused across kinds: one collapsed before holds a section to keep now.
         if (collapsed) SGRRestoreCell(cell, &kCollapsedKey);
         // The page's color (HomeHeader.x) shows through a kept section; Spotify paints a shelf black on each configure.
         UIView *root = content.subviews.firstObject.subviews.firstObject;
         if (SGRHomeLook() && [root isKindOfClass:UICollectionView.class] && ![root.backgroundColor isEqual:UIColor.clearColor]) root.backgroundColor = UIColor.clearColor;
-        SGLogOnce(&sg_loggedMessages, [@"kept a section of " stringByAppendingString:rootName], kLogFormat);
-    } else {
-        SGLogOnce(&sg_loggedMessages, [@"sized a section before its root was in, left as it is: " stringByAppendingString:rootName ?: @"no root"], kLogFormat);
+        if (log) SGLog(@"redesign home: kept a section of %@", rootName);
+    } else if (log) {
+        SGLog(@"redesign home: sized a section before its root was in, left as it is: %@", rootName ?: @"no root");
     }
     SGRHomeProbeEnd(SGRHomeProbeSections, began);
     return result;

@@ -167,10 +167,10 @@ static void schedule(SPTPlayerState *state, BOOL sampled) {
     }
     BOOL ownTimerHasGain = SGSleepTimerCurrentMode() != SGSleepTimerOff;
     if (timer.type && !sg_holdUntil && !sg_lowered &&
-        (ownTimerHasGain || (sameTimer(timer, sg_following) && sg_stoodAside)) && [SGForcedFlagValue(kSpotifyFadeFlag) boolValue]) {
+        (ownTimerHasGain || (sameTimer(timer, sg_following) && sg_stoodAside && [SGForcedFlagValue(kSpotifyFadeFlag) boolValue]))) {
         [sg_check invalidate];
         sg_check = nil;
-        sg_due = nil; // Spotify owns the gain; reports and flag edits still reconcile the watch.
+        sg_due = nil; // The other owner holds gain; handback, reports and flag edits reconcile it.
         return;
     }
     double wait = 0;
@@ -180,7 +180,7 @@ static void schedule(SPTPlayerState *state, BOOL sampled) {
         double left = timer.type == kAtTime ? at.timeIntervalSinceNow : SGSleepTimerTrackLeft(state);
         if (isfinite(rate) && rate > 0 && (timer.type == kAtTime ||
             (state.isPlaying && !state.isPaused && [SGURIString(state.track.URI) isEqual:sg_track])))
-            wait = MAX(0, left - MAX(SGSleepTimerFade(), kUpWithin)) / rate;
+            wait = SGSleepTimerPutOff(timer.type == kAtTime ? MAX(0, left) : left, MAX(SGSleepTimerFade(), kUpWithin), rate);
     }
     // Re-arm from the remaining wall time even when the target date is unchanged.
     sg_due = SGSleepTimerNextSample(&sg_grid, wait);

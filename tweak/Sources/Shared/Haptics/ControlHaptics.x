@@ -98,7 +98,7 @@ static void controlActed(UIControl *control, ControlKind kind, BOOL wasPaused) {
 
 %hook UIControl
 - (void)sendAction:(SEL)action to:(id)target forEvent:(UIEvent *)event {
-    ControlKind kind = kindOf(self);
+    ControlKind kind = SGEnabled(SGKeyControlHaptics) ? kindOf(self) : ControlNone;
     if (kind == ControlNone || !isTap(event)) {
         %orig;
         return;
@@ -109,7 +109,7 @@ static void controlActed(UIControl *control, ControlKind kind, BOOL wasPaused) {
 }
 
 - (void)sendAction:(UIAction *)action {
-    ControlKind kind = kindOf(self);
+    ControlKind kind = SGEnabled(SGKeyControlHaptics) ? kindOf(self) : ControlNone;
     if (kind == ControlNone) {
         %orig;
         return;
@@ -178,6 +178,7 @@ static void scrubMoved(UISlider *slider) {
 
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     %orig;
+    if (!SGEnabled(SGKeyControlHaptics)) return;
     SGPlayFeedback(SGFeedbackRelease);
     static NSUInteger logged;
     if (logged++ < 3) SGLog(@"redesign haptics: scrubbed to %.2f of the song, %lu ticks", positionOf((UISlider *)self), (unsigned long)sg_scrubTicks);

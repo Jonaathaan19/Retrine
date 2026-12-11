@@ -43,16 +43,22 @@ static _Atomic float sg_rate = 1;
 
 enum { kElapsedRead = 1, kLastRead = 2, kBothReads = kElapsedRead | kLastRead };
 static atomic_uint sg_readsSeen;
+// Even at 1x the timeline keeps the offset accumulated since the first speedup.
+static atomic_bool sg_warping;
 
-static int64_t warped(int64_t real) {
+static int64_t warped(SteadyNow clock, int64_t *sample) {
     for (;;) {
         unsigned seq = atomic_load_explicit(&sg_seq, memory_order_acquire);
         if (seq & 1) continue;
         int64_t base = atomic_load_explicit(&sg_base, memory_order_relaxed);
         int64_t warpedBase = atomic_load_explicit(&sg_warpedBase, memory_order_relaxed);
         float rate = atomic_load_explicit(&sg_rate, memory_order_relaxed);
+        int64_t real = clock();
         atomic_thread_fence(memory_order_acquire);
-        if (atomic_load_explicit(&sg_seq, memory_order_relaxed) == seq) return warpedBase + (int64_t)((double)(real - base) * rate);
+        if (atomic_load_explicit(&sg_seq, memory_order_relaxed) == seq) {
+            if (sample) *sample = real;
+            return warpedBase + (int64_t)((double)(real - base) * rate);
+        }
     }
 }
 
@@ -83,12 +89,12 @@ static int64_t now(void) {
 #endif
     SteadyNow realNow = sg_inline ? (SteadyNow)SGInlineHookOriginal(&sg_inlineHook) : sg_realNow;
     if (!realNow) return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    int64_t real = realNow();
-    if (sg_inline && !SGCalledFromMainExecutable(returnAddress)) return real;
+    if (!atomic_load_explicit(&sg_warping, memory_order_acquire) ||
+        (sg_inline && !SGCalledFromMainExecutable(returnAddress))) return realNow();
     unsigned read = bucketRead(returnAddress);
-    if (!read) return real;
+    if (!read) return realNow();
     unsigned seen = atomic_fetch_or_explicit(&sg_readsSeen, read, memory_order_relaxed) | read;
-    return seen == kBothReads ? warped(real) : real;
+    return seen == kBothReads ? warped(realNow, NULL) : realNow();
 }
 
 BOOL SGMixerLimitInstall(void) {
@@ -123,14 +129,15 @@ void SGMixerLimitSetSpeed(float speed) {
     float rate = fmaxf(1, speed);
     if (rate == atomic_load(&sg_rate)) return;
     // Rebased where the old rate has it, so the timeline never jumps.
-    int64_t real = sg_realNow();
-    int64_t at = warped(real);
+    int64_t real;
+    int64_t at = warped(sg_realNow, &real);
     atomic_fetch_add_explicit(&sg_seq, 1, memory_order_relaxed);
     atomic_thread_fence(memory_order_release);
     atomic_store_explicit(&sg_base, real, memory_order_relaxed);
     atomic_store_explicit(&sg_warpedBase, at, memory_order_relaxed);
     atomic_store_explicit(&sg_rate, rate, memory_order_relaxed);
     atomic_fetch_add_explicit(&sg_seq, 1, memory_order_release);
+    atomic_store_explicit(&sg_warping, true, memory_order_release);
     unsigned seen = atomic_load(&sg_readsSeen);
     SGLog(@"mixer limit: follows %.2fx (Spotify's bucket %@)", rate,
           seen == kBothReads ? @"seen" : seen ? @"half seen, so it stays at 1.2x" : @"not seen yet");

@@ -187,13 +187,15 @@ static BOOL blocks(UICollectionViewLayout *layout, CGRect *grid, CGRect *shelf, 
 // The shelf's block takes the grid's place, kBandAbove higher (the reference's cards start 2pt above the feed's
 // top); the grid and everything between it and the shelf move down by the shelf's block, the gap above the shelf
 // (its section inset) kept between the two.
-static void move(UICollectionViewLayoutAttributes *attributes, CGRect grid, CGRect shelf, CGFloat before) {
+static UICollectionViewLayoutAttributes *placed(UICollectionViewLayoutAttributes *attributes, CGRect grid, CGRect shelf, CGFloat before) {
     NSInteger section = attributes.indexPath.section, gridSection = sg_blocksGridSection, shelfSection = sg_blocksShelfSection;
     CGRect frame = attributes.frame;
     if (section >= gridSection && section < shelfSection) frame.origin.y += CGRectGetMaxY(shelf) - before + kBandAbove;
     else if (section == shelfSection) frame.origin.y += CGRectGetMinY(grid) - CGRectGetMinY(shelf) + kBandAbove;
-    else return;
+    else return attributes;
+    attributes = [attributes copy];
     attributes.frame = frame;
+    return attributes;
 }
 
 %hook UICollectionViewCompositionalLayout
@@ -236,9 +238,8 @@ static void move(UICollectionViewLayoutAttributes *attributes, CGRect grid, CGRe
     CGRect whole = CGRectUnion(rect, band);
     NSArray<UICollectionViewLayoutAttributes *> *all = %orig(whole);
     for (UICollectionViewLayoutAttributes *attributes in all) {
-        UICollectionViewLayoutAttributes *copy = [attributes copy];
-        move(copy, grid, shelf, before);
-        if (CGRectIntersectsRect(copy.frame, rect)) [moved addObject:copy];
+        UICollectionViewLayoutAttributes *item = placed(attributes, grid, shelf, before);
+        if (CGRectIntersectsRect(item.frame, rect)) [moved addObject:item];
     }
     SGRHomeProbeEnd(SGRHomeProbeListAttrs, began);
     return moved;
@@ -251,8 +252,7 @@ static void move(UICollectionViewLayoutAttributes *attributes, CGRect grid, CGRe
     CGRect grid, shelf;
     CGFloat before;
     if (blocks((UICollectionViewLayout *)self, &grid, &shelf, &before)) {
-        attributes = [attributes copy];
-        move(attributes, grid, shelf, before);
+        attributes = placed(attributes, grid, shelf, before);
     }
     SGRHomeProbeEnd(SGRHomeProbeListAttrs, began);
     return attributes;
@@ -386,7 +386,8 @@ static void dropLarge(UICollectionView *shelf) {
     NSInteger index = attributes.indexPath.section * 10000 + attributes.indexPath.item;
     UIView *list = ((UIView *)self).superview;
     while (list && ![list isKindOfClass:UICollectionView.class]) list = list.superview;
-    if (list) objc_setAssociatedObject(((UICollectionView *)list).collectionViewLayout, &kListKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UICollectionViewLayout *listLayout = ((UICollectionView *)list).collectionViewLayout;
+    if (listLayout && !objc_getAssociatedObject(listLayout, &kListKey)) objc_setAssociatedObject(listLayout, &kListKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // The heading on screen, read before the measuring sizes the cell; nil while the shelf has none to read, when
     // the model's heading for the section stands in.
     NSString *onScreen = nil;

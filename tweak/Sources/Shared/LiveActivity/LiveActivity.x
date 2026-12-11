@@ -27,7 +27,8 @@
 API_AVAILABLE(ios(17.0))
 @interface SGLiveActivityBridge : NSObject
 @property (class, nonatomic, readonly) BOOL isShowing;
-@property (class, nonatomic, readonly) NSDate *startedAt;
+@property (class, nonatomic, readonly) NSString *showingID;
++ (NSDate *)startedAtFor:(NSString *)identifier;
 @property (class, nonatomic, readonly) BOOL canStart;
 + (BOOL)showWithView:(NSInteger)view paused:(BOOL)paused line:(NSString *)line nextLine:(NSString *)nextLine
               titles:(NSArray<NSString *> *)titles artists:(NSArray<NSString *> *)artists uris:(NSArray<NSString *> *)uris
@@ -37,7 +38,7 @@ API_AVAILABLE(ios(17.0))
          translation:(NSString *)translation cover:(NSData *)cover textSize:(NSInteger)textSize
            alignment:(NSInteger)alignment noLyrics:(BOOL)noLyrics withoutLyrics:(NSInteger)withoutLyrics
              colors:(NSInteger)colors accent:(NSString *)accent progressBar:(BOOL)progressBar explicitBadge:(BOOL)explicitBadge
-          staleAfter:(NSTimeInterval)staleAfter;
+          staleAfter:(NSTimeInterval)staleAfter showing:(NSString *)identifier;
 + (void)end;
 + (void)endBeforeExit;
 @end
@@ -98,7 +99,7 @@ static NSString *sg_shown;
 static BOOL sg_sentQuiet;
 static NSInteger sg_sentRepeatMode = -1;
 static NSString *sg_missingLyrics;
-static NSDate *sg_lastStart;
+static NSDate *sg_lastStart, *sg_refusedAt;
 static NSDate *sg_lastSent;
 static NSDate *sg_ageDeadline;
 static SGLiveActivityTab sg_tab;
@@ -150,7 +151,7 @@ static void wakeIn(NSTimeInterval seconds, dispatch_time_t deadline) {
 // Sends `shown`, what the activity is to show as one string, unless it is showing that already and still
 // within its refresh/age window. In a quiet background state, unchanged resends are skipped after adopting
 // kQuietStaleAfter and only real deadlines (age, sleep, lyric) wake the timer.
-static NSTimeInterval send(NSString *shown, BOOL quiet, BOOL (^show)(NSTimeInterval staleAfter)) API_AVAILABLE(ios(17.0)) {
+static NSTimeInterval send(NSString *shown, BOOL quiet, BOOL (^show)(NSTimeInterval staleAfter, NSString *identifier)) API_AVAILABLE(ios(17.0)) {
     BOOL background = UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
     BOOL quietBackground = background && quiet;
     NSTimeInterval staleAfter = quietBackground ? kQuietStaleAfter : kStaleAfter;
@@ -166,8 +167,8 @@ static NSTimeInterval send(NSString *shown, BOOL quiet, BOOL (^show)(NSTimeInter
             if (remaining > 0) return remaining;
         }
     }
-    BOOL showing = SGLiveActivityBridge.isShowing;
-    NSDate *started = showing ? SGLiveActivityBridge.startedAt : nil;
+    NSString *showing = SGLiveActivityBridge.showingID;
+    NSDate *started = showing ? [SGLiveActivityBridge startedAtFor:showing] : nil;
     NSTimeInterval age = started ? -started.timeIntervalSinceNow : 0;
     // In front, only when a fresh one can start: activities turned off since would leave none.
     NSTimeInterval limit = background ? kEndAfter : kRenewAfter;
@@ -177,7 +178,7 @@ static NSTimeInterval send(NSString *shown, BOOL quiet, BOOL (^show)(NSTimeInter
         [SGLiveActivityBridge end];
         sg_lastStart = nil;
         sg_ageDeadline = nil;
-        showing = NO;
+        showing = nil;
     }
     if (!showing) {
         if (background) {
@@ -196,12 +197,14 @@ static NSTimeInterval send(NSString *shown, BOOL quiet, BOOL (^show)(NSTimeInter
     } else if (samePayload && quietBackground) {
         return sg_ageDeadline ? MAX(0, sg_ageDeadline.timeIntervalSinceNow) : INFINITY;
     }
-    if (!show(staleAfter) && !showing) {
+    if (!show(staleAfter, showing) && !showing) {
+        sg_refusedAt = [NSDate date];
         sg_shown = nil;
         sg_sentQuiet = NO;
         return kStartRetry;
     }
     sg_shown = shown;
+    sg_refusedAt = nil;
     sg_sentQuiet = quietBackground;
     sg_lastSent = [NSDate date];
     NSTimeInterval ageRemaining = sg_ageDeadline ? MAX(0, sg_ageDeadline.timeIntervalSinceNow) : INFINITY;
@@ -497,6 +500,13 @@ static void clearArmed(void) {
 
 static void tick(void) API_AVAILABLE(ios(17.0)) {
     if (!sg_timer) return;
+    if (sg_refusedAt && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        NSTimeInterval remaining = kStartRetry + sg_refusedAt.timeIntervalSinceNow;
+        if (remaining > 0) {
+            wakeIn(remaining, DISPATCH_TIME_FOREVER);
+            return;
+        }
+    }
     SPTPlayerState *state = SGPlayerState() ?: [(id<SPTPlayer>)SGKaraokePlayer() state];
     SPTPlayerTrack *track = state.track;
     if (SGLyricsPiPActive() || !track.trackTitle.length ||
@@ -589,7 +599,7 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
     for (NSUInteger i = 0; i < titles.count; i++) [parts addObject:[NSString stringWithFormat:@"%@\t%@\t%@", titles[i], artists[i], uris[i]]];
     NSTimeInterval lyricWait = (until > 0 && isfinite(rate) && rate > 0) ? until / (1000.0 * rate) : INFINITY;
     BOOL quiet = !heldStart && (paused || lyricWait > kRefresh);
-    NSTimeInterval wait = send([parts componentsJoinedByString:@"\n"], quiet, ^BOOL(NSTimeInterval staleAfter) {
+    NSTimeInterval wait = send([parts componentsJoinedByString:@"\n"], quiet, ^BOOL(NSTimeInterval staleAfter, NSString *identifier) {
         BOOL ok = [SGLiveActivityBridge showWithView:view paused:paused line:line nextLine:next titles:titles artists:artists uris:uris
                                         tab:tab title:title artist:artist shuffle:shuffle repeatMode:repeatMode
                                    timerEnd:sleepEnd timerEndOfTrack:sleepMode == SGSleepTimerEndOfTrack
@@ -597,7 +607,7 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
                                        tint:tint trackStart:trackStart trackEnd:trackEnd pausedAt:pausedAt translation:translation
                                       cover:cover textSize:textSize alignment:alignment noLyrics:noLyrics
                               withoutLyrics:withoutLyrics colors:colors accent:accent progressBar:progressBar explicitBadge:showExplicit
-                                 staleAfter:staleAfter];
+                                 staleAfter:staleAfter showing:identifier];
         if (ok) {
             if (panel && repeatMode != sg_sentRepeatMode) {
                 sg_sentRepeatMode = repeatMode;
@@ -798,6 +808,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
         sg_sentQuiet = NO;
         sg_sentRepeatMode = -1;
         sg_lastStart = nil;
+        sg_refusedAt = nil;
         sg_ageDeadline = nil;
         sg_absentInBackground = NO;
         sg_lineRevision++;

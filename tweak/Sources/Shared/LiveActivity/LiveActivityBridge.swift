@@ -17,8 +17,23 @@ public final class SGLiveActivityBridge: NSObject {
     private typealias State = SGLyricsAttributes.ContentState
 
     // Either type's activities: one left from before an update to iOS 18 carries on under its own.
-    private static func live<A>(_ activities: [Activity<A>]) -> [String] {
-        activities.filter { $0.activityState == .active || $0.activityState == .stale }.map(\.id)
+    private static func live<A>(_ activity: Activity<A>) -> Bool {
+        let state = activity.activityState
+        return state == .active || state == .stale
+    }
+
+    private struct Known: Sendable {
+        let id: String
+        let until: ContinuousClock.Instant
+        let live: @Sendable () -> Bool
+        let update: @Sendable (ActivityContent<State>) async -> Void
+    }
+    private static let known = OSAllocatedUnfairLock<Known?>(initialState: nil)
+
+    private static func keep<A>(_ activity: Activity<A>) where A.ContentState == State {
+        let entry = Known(id: activity.id, until: .now + .seconds(10), live: { live(activity) },
+                          update: { await activity.update($0) })
+        known.withLock { $0 = entry }
     }
 
     // Ended by end() but maybe not yet by ActivityKit, which goes one change at a time: not showing from the call on,
@@ -48,37 +63,43 @@ public final class SGLiveActivityBridge: NSObject {
                 if state != .active && state != .stale { break }
             }
             observation.withLock { _ = $0.ids.remove(id) }
+            known.withLock { if $0?.id == id { $0 = nil } }
             notifyStateChanged()
         }
     }
 
     private static func watchActive() {
         guard observation.withLock({ $0.enabled }) else { return }
-        for activity in Activity<SGLyricsAttributes>.activities where activity.activityState == .active || activity.activityState == .stale {
+        for activity in Activity<SGLyricsAttributes>.activities where live(activity) {
             watchState(activity)
         }
-        for activity in Activity<SGLyricsWatchAttributes>.activities where activity.activityState == .active || activity.activityState == .stale {
+        for activity in Activity<SGLyricsWatchAttributes>.activities where live(activity) {
             watchState(activity)
         }
     }
 
-    private static var showing: [String] {
+    @objc public static var showingID: String? {
         let gone = ending.withLock { $0 }
-        return (live(Activity<SGLyricsAttributes>.activities) + live(Activity<SGLyricsWatchAttributes>.activities))
-            .filter { !gone.contains($0) }
+        if let entry = known.withLock({ $0 }), .now < entry.until, !gone.contains(entry.id), entry.live() {
+            return entry.id
+        }
+        let old = Activity<SGLyricsAttributes>.activities.filter { !gone.contains($0.id) && live($0) }
+        let new = Activity<SGLyricsWatchAttributes>.activities.filter { !gone.contains($0.id) && live($0) }
+        old.forEach { watchState($0) }
+        new.forEach { watchState($0) }
+        if let first = old.first { keep(first); return first.id }
+        if let first = new.first { keep(first); return first.id }
+        known.withLock { $0 = nil }
+        return nil
     }
 
-    @objc public static var isShowing: Bool {
-        let active = !showing.isEmpty
-        if active { watchActive() }
-        return active
-    }
+    @objc public static var isShowing: Bool { showingID != nil }
 
     // When the one showing was asked for, kept across launches so one kept from a launch in the background is aged
     // too. Nil when unknown.
     private static let startedKey = "spotifyglass.liveActivity.startedAt"
-    @objc public static var startedAt: Date? {
-        guard let id = showing.first, let stored = UserDefaults.standard.dictionary(forKey: startedKey),
+    @objc public static func startedAt(for id: String) -> Date? {
+        guard let stored = UserDefaults.standard.dictionary(forKey: startedKey),
               stored["id"] as? String == id else { return nil }
         return stored["at"] as? Date
     }
@@ -185,6 +206,10 @@ public final class SGLiveActivityBridge: NSObject {
     }
 
     private static func update(_ id: String, _ content: ActivityContent<State>) async {
+        if let entry = known.withLock({ $0 }), entry.id == id, entry.live() {
+            await entry.update(content)
+            return
+        }
         await Activity<SGLyricsAttributes>.activities.first { $0.id == id }?.update(content)
         await Activity<SGLyricsWatchAttributes>.activities.first { $0.id == id }?.update(content)
     }
@@ -357,7 +382,7 @@ public final class SGLiveActivityBridge: NSObject {
                                   tint: String?, trackStart: Date?, trackEnd: Date?, pausedAt: NSNumber?, translation: String?,
                                   cover: Data?, textSize: Int, alignment: Int, noLyrics: Bool, withoutLyrics: Int,
                                   colors: Int, accent: String?, progressBar: Bool, explicitBadge: Bool,
-                                  staleAfter: TimeInterval) -> Bool {
+                                  staleAfter: TimeInterval, showing id: String?) -> Bool {
         let tracks = titles.indices.map {
             SGLyricsAttributes.Track(title: titles[$0], artist: artists[$0], uri: uris[$0])
         }
@@ -373,7 +398,7 @@ public final class SGLiveActivityBridge: NSObject {
         guard let state = MainActor.assumeIsolated({ fittedState(initialState) }) else { return false }
         let effectiveStaleAfter = staleAfter > 0 ? staleAfter : Self.staleAfter
         let content = ActivityContent(state: state, staleDate: Date(timeIntervalSinceNow: effectiveStaleAfter))
-        if let id = showing.first {
+        if let id {
             queue(.update(id, content, background: inBackground, quiet: effectiveStaleAfter > Self.staleAfter))
             return true
         }
@@ -386,10 +411,12 @@ public final class SGLiveActivityBridge: NSObject {
             if #available(iOS 18.0, *) {
                 let activity = try Activity.request(attributes: SGLyricsWatchAttributes(), content: content, pushType: nil)
                 id = activity.id
+                keep(activity)
                 watchState(activity)
             } else {
                 let activity = try Activity.request(attributes: SGLyricsAttributes(), content: content, pushType: nil)
                 id = activity.id
+                keep(activity)
                 watchState(activity)
             }
             lastSent.withLock { $0 = (state, effectiveStaleAfter > Self.staleAfter) }
@@ -412,6 +439,7 @@ public final class SGLiveActivityBridge: NSObject {
             return ids
         }
         guard !ids.isEmpty else { return }
+        known.withLock { if let entry = $0, ids.contains(entry.id) { $0 = nil } }
         notifyStateChanged()
         queue(.end(ids, background: inBackground))
     }
@@ -420,8 +448,9 @@ public final class SGLiveActivityBridge: NSObject {
     // two seconds at most, since the process is gone once the notification returns and an end still in
     // flight goes with it. The cap also keeps an ActivityKit that waits on the main thread from hanging it.
     @objc public static func endBeforeExit() {
-        // Not `showing`: one end() has named may not be ended yet.
-        if (live(Activity<SGLyricsAttributes>.activities) + live(Activity<SGLyricsWatchAttributes>.activities)).isEmpty { return }
+        // Not showingID: one end() has named may not be ended yet.
+        if !Activity<SGLyricsAttributes>.activities.contains(where: live) &&
+           !Activity<SGLyricsWatchAttributes>.activities.contains(where: live) { return }
         let done = DispatchSemaphore(value: 0)
         Task.detached {
             for activity in Activity<SGLyricsAttributes>.activities {

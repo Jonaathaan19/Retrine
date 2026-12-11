@@ -141,6 +141,11 @@ static NSTimeInterval secondsLeft(SPTPlayerState *state) {
 static void check(void);
 static void sample(SPTPlayerState *state);
 
+NSTimeInterval SGSleepTimerPutOff(NSTimeInterval left, NSTimeInterval boundary, double speed) {
+    if (left < 0) return 5;
+    return MAX(0, left - boundary) / speed;
+}
+
 static void arm(NSTimeInterval seconds, BOOL repeats) {
     [sg_timer invalidate];
     sg_timer = [NSTimer timerWithTimeInterval:seconds repeats:repeats block:^(NSTimer *timer) { check(); }];
@@ -178,7 +183,7 @@ static void scheduleTrack(SPTPlayerState *state) {
     }
     double rate = state.playbackSpeed;
     double wait = !sg_fading && state.isPlaying && !state.isPaused && isfinite(rate) && rate > 0
-        ? MAX(0, left - MAX(fade, kBeforeEnd)) / rate : 0;
+        ? SGSleepTimerPutOff(left, MAX(fade, kBeforeEnd), rate) : 0;
     // A relative timer may have slept while the reported clock kept advancing.
     sg_trackDue = SGSleepTimerNextSample(&sg_trackGrid, wait);
     arm(MAX(0, sg_trackDue.timeIntervalSinceNow), NO);
@@ -258,7 +263,10 @@ static void sample(SPTPlayerState *state) {
     SGLog(@"sleep timer: up (mode %ld), %@%@", (long)mode, state.isPaused ? @"already paused" : @"paused",
           SGSleepTimerFade() > 0 ? @"" : @", no fade (Off)");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kRestoreAfter * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (sg_mode == SGSleepTimerOff) SGPlayerSetGain(1);
+        if (sg_mode == SGSleepTimerOff) {
+            SGPlayerSetGain(1);
+            SGSpotifySleepGainReleased();
+        }
     });
 }
 

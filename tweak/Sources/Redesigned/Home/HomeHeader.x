@@ -496,14 +496,25 @@ static UIColor *fridayAccent(UIView *page) {
 
 // The ring's turn, on only while it can be seen: on a Friday, laid out (not hidden) and not faded out with the title,
 // so a ring gone with the row keeps no endless animation going under a page scrolled down; never under Reduce Motion.
-static void turnRing(CALayer *ring) {
+static BOOL fridayForTurn(BOOL scrolling) {
+    static CFTimeInterval next;
+    static BOOL friday;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (!scrolling || now >= next) {
+        friday = isFriday();
+        next = now + 1;
+    }
+    return friday;
+}
+
+static void turnRing(CALayer *ring, BOOL scrolling) {
     CALayer *colors = ring.sublayers.firstObject;
     if (!colors) return;
     SGRHomeGlassHolder *holder = (id)ring.superlayer.delegate;
     UIWindow *window = holder.window;
     if (!window || holder.resigning || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
         CGRectContainsRect(SGRSettledPlayerRect(window), [holder convertRect:holder.bounds toView:window]) ||
-        ring.hidden || ring.opacity < kFridaySeenOpacity || !isFriday() || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
+        ring.hidden || ring.opacity < kFridaySeenOpacity || !fridayForTurn(scrolling) || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
         [colors removeAnimationForKey:@"turn"];
         return;
     }
@@ -521,7 +532,7 @@ static void turnRing(CALayer *ring) {
 @implementation SGRHomeGlassHolder
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    turnRing(objc_getAssociatedObject(self, &kFridayKey));
+    turnRing(objc_getAssociatedObject(self, &kFridayKey), NO);
 }
 - (void)ringPolicyChanged:(NSNotification *)note {
     if (!NSThread.isMainThread) {
@@ -531,7 +542,7 @@ static void turnRing(CALayer *ring) {
     if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) self.resigning = NO;
     else if ([note.name isEqual:UIApplicationWillResignActiveNotification] ||
              [note.name isEqual:UIApplicationDidEnterBackgroundNotification]) self.resigning = YES;
-    turnRing(objc_getAssociatedObject(self, &kFridayKey));
+    turnRing(objc_getAssociatedObject(self, &kFridayKey), NO);
 }
 @end
 
@@ -573,7 +584,7 @@ static void layoutFriday(UIView *holder, CGSize size) {
         [CATransaction setDisableActions:YES];
         ring.hidden = YES;
         [CATransaction commit];
-        turnRing(ring);
+        turnRing(ring, NO);
         return;
     }
     CAGradientLayer *colors;
@@ -627,7 +638,7 @@ static void layoutFriday(UIView *holder, CGSize size) {
         outline.path = [UIBezierPath bezierPathWithRoundedRect:line cornerRadius:line.size.height / 2].CGPath;
         [CATransaction commit];
     }
-    turnRing(ring);
+    turnRing(ring, NO);
 }
 
 static void repaintHolder(SGRHomeGlassHolder *holder) {
@@ -1206,7 +1217,7 @@ static void fadeRing(UIView *glass, CGFloat alpha) {
     [CATransaction setDisableActions:YES];
     ring.opacity = alpha;
     [CATransaction commit];
-    turnRing(ring);
+    turnRing(ring, YES);
 }
 
 static char kFirstTop, kWrittenInset, kExtraInset, kWritingInset, kLift;
