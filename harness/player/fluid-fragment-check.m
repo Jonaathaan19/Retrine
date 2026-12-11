@@ -24,6 +24,18 @@ int main(void) {
                 [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)];
             if (![textures isEqual:expected]) HARNESS_FAIL(@"%@ reads cover slots %@", name, textures);
         }
+        MTLRenderPipelineDescriptor *blur = [MTLRenderPipelineDescriptor new];
+        blur.vertexFunction = [library newFunctionWithName:@"fullVertex"];
+        blur.fragmentFunction = [library newFunctionWithName:@"blurFragment"];
+        blur.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+        MTLRenderPipelineReflection *blurRefl;
+        if (![device newRenderPipelineStateWithDescriptor:blur options:MTLPipelineOptionBindingInfo reflection:&blurRefl error:&error])
+            HARNESS_FAIL(@"pipeline blur: %@", error);
+        NSUInteger blurUniformSize = 0;
+        for (id<MTLBinding> binding in blurRefl.fragmentBindings)
+            if (binding.type == MTLBindingTypeBuffer && binding.index == 0)
+                blurUniformSize = ((id<MTLBufferBinding>)binding).bufferDataSize;
+        if (blurUniformSize != 272) HARNESS_FAIL(@"BlurU buffer size %lu, expected 272", (unsigned long)blurUniformSize);
         MTLRenderPipelineDescriptor *show = [MTLRenderPipelineDescriptor new];
         show.vertexFunction = [library newFunctionWithName:@"showVertex"];
         show.fragmentFunction = [library newFunctionWithName:@"showFragment"];

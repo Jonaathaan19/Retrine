@@ -52,7 +52,7 @@ enum { kFirstFailureLimit = 3, kAcquireMissLimit = 30 };
 static const double kDrawFramesPerSecond = 30;
 // The blur works on a picture small enough that its Gaussian spans about this many texels: the Music app blurs 160 pt,
 // which leaves nothing finer than tens of points, so a picture of 16 pt texels holds all of it. Drawn a quarter of the
-// drawable as before, a 160 pt blur took 241 taps a texel each way, every frame; here it takes about 51.
+// drawable as before, a 160 pt blur took 241 taps a texel each way; here about 51 taps fold into 27 reads.
 static const float kBlurTexels = 10;
 static const NSUInteger kLeastDivisor = 4, kMostDivisor = 16;
 enum { kLUTSide = 32, kMeshCells = 24 };
@@ -74,11 +74,30 @@ typedef struct {
     float progress;        // how far the new cover has come in, 0 to 1
 } CopyUniforms;
 
+enum { kBlurPairs = 32 };
 typedef struct {
-    simd_float2 step;      // one texel along the pass's axis
-    float sigma;           // in texels
-    int radius;            // taps either side
+    simd_float2 step;
+    float center;
+    int count;
+    simd_float2 pairs[kBlurPairs]; // offset in texels, normalized weight
 } BlurUniforms;
+_Static_assert(offsetof(BlurUniforms, pairs) == 16 && sizeof(BlurUniforms) == 272, "Metal BlurU layout");
+
+static BlurUniforms blurKernel(float sigma) {
+    int radius = MIN(2 * kBlurPairs, (int)ceilf(sigma * 2.5f));
+    BlurUniforms kernel = {0};
+    float total = 1;
+    for (int i = 1; i <= radius; i += 2) {
+        float a = expf(-i * i / (2 * sigma * sigma));
+        float b = i < radius ? expf(-(i + 1) * (i + 1) / (2 * sigma * sigma)) : 0;
+        // Linear interpolation at b/(a+b) gives the two adjacent taps in their original ratio.
+        kernel.pairs[kernel.count++] = simd_make_float2(i + b / (a + b), a + b);
+        total += 2 * (a + b);
+    }
+    kernel.center = 1 / total;
+    for (int i = 0; i < kernel.count; i++) kernel.pairs[i].y *= kernel.center;
+    return kernel;
+}
 
 typedef struct {
     simd_float4 visible;   // the visible rect as shares of the layer: x, y, width, height
@@ -186,7 +205,7 @@ static void makeMesh(MeshUniforms *mesh) {
 static NSString *const kShader = @"#include <metal_stdlib>\n"
 "using namespace metal;\n"
 "struct CopyU { float2 center; float2 scale; float halfSide; float angle; float scrim; float saturation; float contrast; float progress; };\n"
-"struct BlurU { float2 step; float sigma; int radius; };\n"
+"struct BlurU { float2 step; float center; int count; float2 pairs[32]; };\n"
 "struct ShowU { float4 visible; float playing; float breath; float warp; float white; float gain; float cap; float grain; float zoom;\n"
 "               float shadeFrom; float shadeEase; float shadePeak; };\n"
 "struct CV { float4 position [[position]]; float2 uv; uint copy [[flat]]; };\n"
@@ -231,13 +250,12 @@ static NSString *const kShader = @"#include <metal_stdlib>\n"
 "}\n"
 // One axis of a Gaussian.
 "fragment float4 blurFragment(V in [[stage_in]], constant BlurU &u [[buffer(0)]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n"
-"    float3 sum = float3(0.0); float weights = 0.0;\n"
-"    for (int i = -u.radius; i <= u.radius; i++) {\n"
-"        float w = exp(-float(i * i) / (2.0 * u.sigma * u.sigma));\n"
-"        sum += w * t.sample(s, in.uv + u.step * float(i)).rgb;\n"
-"        weights += w;\n"
+"    float3 sum = u.center * t.sample(s, in.uv).rgb;\n"
+"    for (int i = 0; i < u.count; i++) {\n"
+"        float2 delta = u.step * u.pairs[i].x;\n"
+"        sum += u.pairs[i].y * (t.sample(s, in.uv + delta).rgb + t.sample(s, in.uv - delta).rgb);\n"
 "    }\n"
-"    return float4(sum / weights, 1.0);\n"
+"    return float4(sum, 1.0);\n"
 "}\n"
 "struct MeshU { float2 first[36]; float2 second[36]; };\n"
 // A grid's shift at q (0 to 1 over the visible rect), between its points; beyond the rect, its edge's.
@@ -249,7 +267,7 @@ static NSString *const kShader = @"#include <metal_stdlib>\n"
 "    return mix(mix(grid[k], grid[k + 1], f.x), mix(grid[k + 6], grid[k + 7], f.x), f.y);\n"
 "}\n"
 // The mesh: each point of the picture (uv) drawn where the held zoom or the breathing grids put it.
-"vertex SV showVertex(uint vid [[vertex_id]], constant ShowU &u [[buffer(0)]], constant MeshU &m [[buffer(1)]]) {\n"
+"vertex SV showVertex(uint vid [[vertex_id]], constant ShowU &u [[buffer(0)]], constant MeshU &m [[buffer(1)]], constant float4 &crop [[buffer(2)]]) {\n"
 "    const uint n = 24u;\n"
 "    uint cell = vid / 6u, k = vid % 6u;\n"
 "    uint cx = cell % n, cy = cell / n;\n"
@@ -262,7 +280,8 @@ static NSString *const kShader = @"#include <metal_stdlib>\n"
 "    float2 bent = uv + u.warp * mix(shiftAt(m.first, q), shiftAt(m.second, q), u.breath) * u.visible.zw;\n"
 "    float2 p = mix(held, bent, u.playing);\n"
 "    SV v;\n"
-"    v.position = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);\n"
+"    float2 screen = (p - crop.xy) * crop.zw;\n"
+"    v.position = float4(screen.x * 2.0 - 1.0, 1.0 - screen.y * 2.0, 0.0, 1.0);\n"
 // Upside down: the Music app's display mesh gives each point the picture's texel at the same grid place, with the grid's
 // y running up the screen and the picture's down, so its backdrop shows the cover's foot at the top.
 "    v.uv = float2(uv.x, 2.0 * middle.y - uv.y);\n"
@@ -451,6 +470,10 @@ static id<MTLTexture> target(NSUInteger width, NSUInteger height) {
     float _peak[3], _follow[3];
     uint64_t _reading;      // the last reading of the music taken in
     MeshUniforms _mesh;
+    BlurUniforms _kernel;
+    float _kernelSigma;
+    ShowUniforms _lastShow;
+    NSUInteger _showRevision;
     CADisplayLink *_link;
     BOOL _ready, _dirty, _firstPending;
     BOOL _acquiring;
@@ -855,11 +878,10 @@ static float easeInOut(float x) {
     // The blur: kBlurPoints on screen, in the picture's texels (it is 1 / divisor of the drawable), out to 2.5 sigma
     // (what is left past it weighs under 2% of the kernel).
     float sigma = MAX(0.5f, sigmaDrawable / (float)(drawable.width / qw));
-    int radius = MIN(64, (int)ceilf(sigma * 2.5f));
-    BlurUniforms blurs[2] = {
-        {simd_make_float2(1.0f / qw, 0), sigma, radius},
-        {simd_make_float2(0, 1.0f / qh), sigma, radius},
-    };
+    if (_kernelSigma != sigma) {
+        _kernelSigma = sigma;
+        _kernel = blurKernel(sigma);
+    }
     id<MTLTexture> sources[2] = {_copies, _across}, targets[2] = {_across, _blurred};
     for (int k = 0; k < 2; k++) {
         MTLRenderPassDescriptor *blurPass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -868,7 +890,8 @@ static float easeInOut(float x) {
         blurPass.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLRenderCommandEncoder> blur = [buffer renderCommandEncoderWithDescriptor:blurPass];
         [blur setRenderPipelineState:sBlur];
-        [blur setFragmentBytes:&blurs[k] length:sizeof(BlurUniforms) atIndex:0];
+        _kernel.step = k ? simd_make_float2(0, 1.0f / qh) : simd_make_float2(1.0f / qw, 0);
+        [blur setFragmentBytes:&_kernel length:sizeof(_kernel) atIndex:0];
         [blur setFragmentTexture:sources[k] atIndex:0];
         [blur setFragmentSamplerState:sLinear atIndex:0];
         [blur drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -893,21 +916,9 @@ static float easeInOut(float x) {
         .shadeEase = kShadeEase,
         .shadePeak = kShadePeak,
     };
-    MTLRenderPassDescriptor *showPass = [MTLRenderPassDescriptor renderPassDescriptor];
-    showPass.colorAttachments[0].texture = output.texture;
-    showPass.colorAttachments[0].loadAction = MTLLoadActionClear;
-    showPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
-    showPass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    id<MTLRenderCommandEncoder> shown = [buffer renderCommandEncoderWithDescriptor:showPass];
-    [shown setRenderPipelineState:sShow];
-    [shown setVertexBytes:&show length:sizeof(show) atIndex:0];
-    [shown setVertexBytes:&_mesh length:sizeof(_mesh) atIndex:1];
-    [shown setFragmentBytes:&show length:sizeof(show) atIndex:0];
-    [shown setFragmentTexture:_blurred atIndex:0];
-    [shown setFragmentTexture:sTable atIndex:1];
-    [shown setFragmentSamplerState:sLinear atIndex:0];
-    [shown drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:kMeshCells * kMeshCells * 6];
-    [shown endEncoding];
+    if (![self encodeShow:show buffer:buffer target:output.texture crop:simd_make_float4(0, 0, 1, 1)]) return NO;
+    _lastShow = show;
+    _showRevision = _pictureRevision;
 
     // The final held frame can arrive after the nominal settle interval under GPU backpressure.
     BOOL presentsDestination = _progress >= 1 && (!self.hasPresentedCover || (!_moving && _settle == 0));
@@ -948,6 +959,74 @@ static float easeInOut(float x) {
 #endif
     [buffer commit];
     _dirty = NO;
+    return YES;
+}
+
+- (BOOL)encodeShow:(ShowUniforms)show buffer:(id<MTLCommandBuffer>)buffer target:(id<MTLTexture>)texture crop:(simd_float4)crop {
+    MTLRenderPassDescriptor *showPass = [MTLRenderPassDescriptor renderPassDescriptor];
+    showPass.colorAttachments[0].texture = texture;
+    showPass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    showPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    showPass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> shown = [buffer renderCommandEncoderWithDescriptor:showPass];
+    if (!shown) return NO;
+    [shown setRenderPipelineState:sShow];
+    [shown setVertexBytes:&show length:sizeof(show) atIndex:0];
+    [shown setVertexBytes:&_mesh length:sizeof(_mesh) atIndex:1];
+    [shown setVertexBytes:&crop length:sizeof(crop) atIndex:2];
+    [shown setFragmentBytes:&show length:sizeof(show) atIndex:0];
+    [shown setFragmentTexture:_blurred atIndex:0];
+    [shown setFragmentTexture:sTable atIndex:1];
+    [shown setFragmentSamplerState:sLinear atIndex:0];
+    [shown drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:kMeshCells * kMeshCells * 6];
+    [shown endEncoding];
+    return YES;
+}
+
+- (BOOL)sgr_readInkInRect:(CGRect)rect completion:(void (^)(const uint8_t *))completion {
+    CGRect bounds = self.bounds;
+    if (![self mayDraw] || !_blurred || _firstPending || _showRevision != _pictureRevision ||
+        CGRectIsEmpty(rect) || !CGRectContainsRect(bounds, rect)) return NO;
+    // The field's crop excludes bleed and the GPU layer's extra rounded height. Shade stays in layer space.
+    simd_float4 crop = simd_make_float4((rect.origin.x - bounds.origin.x) / bounds.size.width,
+                                      (rect.origin.y - bounds.origin.y) / bounds.size.height,
+                                      bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
+    // At minimum blur a cell is wider than sigma. Average 8×8 samples *after* the mesh, grade and shade.
+    enum { inkMip = 3 };
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:self.pixelFormat
+        width:kInkColumns << inkMip height:kInkRows << inkMip mipmapped:YES];
+    desc.mipmapLevelCount = inkMip + 1;
+    desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    desc.storageMode = MTLStorageModeShared;
+    id<MTLTexture> grid = [sDevice newTextureWithDescriptor:desc];
+    // The same queue orders this read of _blurred before the next frame overwrites it.
+    id<MTLCommandBuffer> buffer = [sQueue commandBuffer];
+    ShowUniforms show = _lastShow;
+    show.grain = 0;
+    if (!grid || ![self encodeShow:show buffer:buffer target:grid crop:crop]) return NO;
+    id<MTLBlitCommandEncoder> reduce = [buffer blitCommandEncoder];
+    if (!reduce) return NO;
+    [reduce generateMipmapsForTexture:grid];
+    [reduce endEncoding];
+    NSUInteger revision = _pictureRevision;
+    [buffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
+        NSMutableData *rgba = nil;
+        if (done.status == MTLCommandBufferStatusCompleted) {
+            rgba = [NSMutableData dataWithLength:kInkColumns * kInkRows * 4];
+            uint8_t *p = rgba.mutableBytes;
+            [grid getBytes:p bytesPerRow:kInkColumns * 4 fromRegion:MTLRegionMake2D(0, 0, kInkColumns, kInkRows) mipmapLevel:inkMip];
+            // sShow targets the drawable's BGRA8 format.
+            for (int i = 0; i < kInkColumns * kInkRows; i++, p += 4) {
+                uint8_t blue = p[0];
+                p[0] = p[2];
+                p[2] = blue;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(revision == self->_pictureRevision && [self mayDraw] ? rgba.bytes : NULL);
+        });
+    }];
+    [buffer commit];
     return YES;
 }
 

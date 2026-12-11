@@ -21,6 +21,18 @@
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
+enum { kInkColumns = 16, kInkRows = 48 };
+
+@protocol SGRInkSurface <NSObject>
+// On YES, completes on main with top-down sRGB RGBA8 (valid during the call), or NULL on failure.
+- (BOOL)sgr_readInkInRect:(CGRect)rect completion:(void (^)(const uint8_t *pixels))completion;
+@end
+
+@protocol SGRInkSource <NSObject>
+// Nil unless the surface alone paints the field.
+@property (nonatomic, readonly) CALayer<SGRInkSurface> *sgr_inkSurface;
+@end
+
 // Posted on the main thread when a reading changed enough to matter.
 extern NSNotificationName const SGRBackdropInkDidChangeNotification;
 

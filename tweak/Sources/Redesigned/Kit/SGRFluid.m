@@ -841,3 +841,9 @@ static void runFluidOnMain(dispatch_block_t work) {
 }
 
 @end
+
+@implementation SGRFluidLayer (Ink)
+- (CALayer<SGRInkSurface> *)sgr_inkSurface {
+    return _gpuShown && !_gpu.held && !_gpu.hidden && _gpu.opacity == 1 && _canvas.hidden && _shade.hidden ? _gpu : nil;
+}
+@end

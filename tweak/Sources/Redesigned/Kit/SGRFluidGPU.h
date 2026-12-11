@@ -11,6 +11,7 @@
 //
 // Threading: main thread only.
 #import <QuartzCore/QuartzCore.h>
+#import "SGRBackdropInk.h"
 
 // A Metal device exists (every iPhone the mod runs on; checked so a simulator without one falls back).
 BOOL SGRFluidGPUAvailable(void);
@@ -19,7 +20,7 @@ extern const CFTimeInterval SGRFluidCoverFadeDuration;
 // (SGRFluid.m).
 NSData *SGRFluidGradeTable(int side);
 
-@interface SGRFluidGPULayer : CAMetalLayer
+@interface SGRFluidGPULayer : CAMetalLayer <SGRInkSurface>
 // The cover itself, upright, as it is (the shaders treat it). Animated, the new one comes in over the shown one;
 // otherwise it replaces it at once. Returns the fade duration, or zero for a cut.
 // NULL discards the cover and its drawing/analysis demand.

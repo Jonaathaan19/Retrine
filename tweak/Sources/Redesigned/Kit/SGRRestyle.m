@@ -374,12 +374,9 @@ static UIFont *timeFont(void) {
     return SGMonospacedDigitsFont(base);
 }
 
-static UIColor *timeInk(UILabel *label, BOOL *plusL) {
-    if (UIAccessibilityDarkerSystemColorsEnabled()) {
-        if (plusL) *plusL = NO;
-        return [UIColor colorWithWhite:1 alpha:kTimeInkContrastAlpha];
-    }
-    return SGRInkFor(label, kTimeInkAlpha, kTimeInkLightAlpha, plusL);
+static UIColor *timeInk(UILabel *label) {
+    if (UIAccessibilityDarkerSystemColorsEnabled()) return [UIColor colorWithWhite:1 alpha:kTimeInkContrastAlpha];
+    return SGRInkFor(label, kTimeInkAlpha, kTimeInkLightAlpha, NULL);
 }
 
 static BOOL sameFont(UIFont *a, UIFont *b) {
@@ -421,17 +418,12 @@ static void applyMonospaced(UILabel *label, Class original) {
     // The times' ink, except while a finger scrubs and they are lit (SGRTimeLabelLit). It goes through the label's own
     // textColor, which colors the whole text, so the label's color is the ink too and is what a scrub gives back.
     if (styled && !objc_getAssociatedObject(label, &kTimeLitKey)) {
-        UIColor *ink = timeInk(label, NULL);
+        UIColor *ink = timeInk(label);
         NSAttributedString *now = label.attributedText;
         UIColor *shown = now.length ? [now attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] : label.textColor;
         if (!shown || ![shown isEqual:ink]) ((void (*)(struct objc_super *, SEL, id))objc_msgSendSuper)(&parent, @selector(setTextColor:), ink);
     }
-    if (styled) {
-        BOOL plusL = NO;
-        timeInk(label, &plusL);
-        NSString *filter = plusL ? @"plusL" : nil;
-        if (![label.layer.compositingFilter isEqual:filter]) label.layer.compositingFilter = filter;
-    }
+    if (styled && label.layer.compositingFilter) label.layer.compositingFilter = nil;
 }
 
 // Spotify's setters run first; what they left is then given the feature through the original class's
@@ -829,7 +821,6 @@ NSNotificationName const SGRBackdropInkDidChangeNotification = @"spotifyglass.re
 // The field is drawn this small and read cell by cell, so a view's ink is taken from the backdrop behind it alone: a
 // row's mean across the width read a left-aligned artist line over a dark cover's middle (a dark figure, a black
 // sleeve) as darker than what stands behind the text, and drew it dimmer than the Music app's.
-enum { kInkColumns = 16, kInkRows = 48 };
 // Seconds between readings; four times that in Low Power Mode.
 static const NSTimeInterval kInkEvery = 0.25;
 // A reading is reported when a cell's lightness or any of its channels moved this much (of 1): a backdrop changing hue at
@@ -851,6 +842,7 @@ static float sg_inkCellsRGB[kInkRows][kInkColumns][3];
 static BOOL sg_inkHave;
 static BOOL sg_inkRetried;
 static NSUInteger sg_inkTicks;
+static NSUInteger sg_inkRequest;
 
 static CGFloat inkLuma(const uint8_t *p) {
     return (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
@@ -911,11 +903,13 @@ static void notifyInk(void) {
 // layer's own renderInContext: leaves out).
 typedef NS_ENUM(NSUInteger, InkRead) { InkSkipped, InkIncomplete, InkComplete };
 
-static InkRead readField(UIView *source, BOOL settled) {
-    if (!sourceShows(source)) return InkSkipped;
+static InkRead publishInk(const uint8_t *pixels);
+
+static InkRead captureHierarchy(UIView *source, BOOL settled) {
     CGSize bounds = source.bounds.size;
     if (bounds.width < 1 || bounds.height < 1) return InkSkipped;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat new];
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
     format.scale = 1;
     format.opaque = YES;
     __block BOOL drawn = NO;
@@ -927,15 +921,50 @@ static InkRead readField(UIView *source, BOOL settled) {
     if (sg_inkSource != source) return InkSkipped;
     CGImageRef cg = image.CGImage;
     if (!drawn || !cg) return InkIncomplete;
-    sg_inkRetried = NO;
     uint8_t pixels[kInkColumns * kInkRows * 4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    static CGColorSpaceRef space;
+    if (!space) space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef bitmap = CGBitmapContextCreate(pixels, kInkColumns, kInkRows, 8, kInkColumns * 4, space,
                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(space);
     if (!bitmap) return InkSkipped;
     CGContextDrawImage(bitmap, CGRectMake(0, 0, kInkColumns, kInkRows), cg);
     CGContextRelease(bitmap);
+    return publishInk(pixels);
+}
+
+static void followStep(void);
+static NSTimer *sg_inkFollowTimer;
+
+static void finishCapture(UIView *source, BOOL settled, BOOL retry) {
+    InkRead result = captureHierarchy(source, settled);
+    if (settled && result == InkIncomplete && !sg_inkTimer && !sg_inkFollowTimer) {
+        sg_inkRetried = YES;
+        if (!retry) followStep();
+    }
+}
+
+static void readField(UIView *source, BOOL settled) {
+    NSUInteger request = ++sg_inkRequest;
+    BOOL retry = sg_inkRetried;
+    sg_inkRetried = NO;
+    if (!sourceShows(source) || CGRectIsEmpty(source.bounds)) return;
+    UIView<SGRInkSource> *field = (id)source;
+    CALayer<SGRInkSurface> *surface = [field respondsToSelector:@selector(sgr_inkSurface)] ? field.sgr_inkSurface : nil;
+    if (surface) {
+        CGRect crop = [surface convertRect:field.bounds fromLayer:field.layer];
+        if ([surface sgr_readInkInRect:crop completion:^(const uint8_t *pixels) {
+            if (request != sg_inkRequest || sg_inkSource != field || !sourceShows(field)) return;
+            if (pixels && surface == field.sgr_inkSurface &&
+                CGRectEqualToRect(crop, [surface convertRect:field.bounds fromLayer:field.layer])) {
+                publishInk(pixels);
+            } else finishCapture(field, settled, retry);
+        }]) return;
+    }
+    finishCapture(source, settled, retry);
+}
+
+static InkRead publishInk(const uint8_t *pixels) {
+    sg_inkRetried = NO;
     float rows[kInkRows], cells[kInkRows][kInkColumns], rowsRGB[kInkRows][3], cellsRGB[kInkRows][kInkColumns][3];
     for (int y = 0; y < kInkRows; y++) {
         CGFloat sum = 0, sumRGB[3] = {0};
@@ -976,7 +1005,6 @@ static InkRead readField(UIView *source, BOOL settled) {
 static const NSTimeInterval kInkFollow = kInkEvery / 2;
 static const NSTimeInterval kInkRetryDelay = 0.05;
 static CFTimeInterval sg_inkFollowUntil;
-static NSTimer *sg_inkFollowTimer;
 
 static void followStep(void) {
     NSTimeInterval left = sg_inkFollowUntil - CACurrentMediaTime();
@@ -987,15 +1015,9 @@ static void followStep(void) {
         UIView *source = sg_inkSource;
         BOOL more = CACurrentMediaTime() < sg_inkFollowUntil;
         BOOL settled = !more && !sg_inkTimer;
-        BOOL retry = sg_inkRetried;
-        sg_inkRetried = NO;
-        InkRead result = readField(source, settled);
+        readField(source, settled);
         if (!source || source != sg_inkSource || sg_inkFollowTimer) return;
         if (more) followStep();
-        else if (settled && !sg_inkTimer && result == InkIncomplete) {
-            sg_inkRetried = YES;
-            if (!retry) followStep();
-        }
     }];
     [NSRunLoop.mainRunLoop addTimer:sg_inkFollowTimer forMode:NSRunLoopCommonModes];
 }
@@ -1026,6 +1048,7 @@ void SGRBackdropInkSetSource(UIView *source, BOOL moving) {
         return;
     }
     if (!source || sg_inkSource != source) {
+        ++sg_inkRequest;
         [sg_inkFollowTimer invalidate];
         sg_inkFollowTimer = nil;
         sg_inkFollowUntil = 0;

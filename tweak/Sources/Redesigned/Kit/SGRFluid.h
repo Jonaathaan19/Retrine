@@ -10,6 +10,7 @@
 //
 // Threading: main thread only; the cover's preparation runs off it.
 #import <UIKit/UIKit.h>
+#import "SGRBackdropInk.h"
 
 typedef NS_ENUM(NSInteger, SGRFluidSetting) {
     SGRFluidSpeed,        // percent of the turns' speed
@@ -48,4 +49,7 @@ NSArray<NSString *> *SGRFluidRendererNames(void);   // in SGRFluidRenderer's ord
 // The part of the layer on screen, in its own coordinates: the copies turn about points in it and the
 // shade darkens its bottom, whatever the layer bleeds past it. The whole layer while empty.
 @property (nonatomic) CGRect visibleRect;
+@end
+
+@interface SGRFluidLayer (Ink) <SGRInkSource>
 @end

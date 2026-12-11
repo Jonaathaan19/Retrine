@@ -19,8 +19,19 @@ static UIColor *artColor;
 BOOL SGRPlayerIsTransitioning(void) { return NO; }
 void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {}
 UIColor *SGRFieldColorFor(UIColor *color) { return color; }
+static void (^pendingInk)(const uint8_t *);
+static CGRect inkCrop;
+@interface SGRFluidLayer () <SGRInkSurface>
+@end
 @implementation SGRFluidLayer
 - (void)setArtwork:(UIImage *)image animated:(BOOL)animated {}
+- (CALayer<SGRInkSurface> *)sgr_inkSurface { return self; }
+- (BOOL)sgr_readInkInRect:(CGRect)rect completion:(void (^)(const uint8_t *))completion {
+    inkCrop = rect;
+    pendingInk = completion;
+    CFRunLoopStop(CFRunLoopGetMain());
+    return YES;
+}
 @end
 @implementation SGRPalette
 + (void)paletteForImage:(UIImage *)image request:(SGRPaletteRequest)request completion:(void (^)(SGRPalette *))completion {
@@ -276,6 +287,26 @@ static void checkGray(UIView *view, NSUInteger byte, NSString *what) {
           [NSString stringWithFormat:@"%@: expected %lu, read %@", what, (unsigned long)byte, read ? triple(rgb) : @"none"]);
 }
 
+static void fluidOverlay(UIWindow *window) {
+    SGRArtworkField *field = [[SGRArtworkField alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
+    field.bleed = UIEdgeInsetsMake(24, 12, 180, 20);
+    field.fluid = YES;
+    [window.rootViewController.view addSubview:field];
+    [field layoutIfNeeded];
+    SGRBackdropInkSetSource(field, NO);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 2, false);
+    check(pendingInk && CGRectEqualToRect(inkCrop, CGRectMake(12, 24, 320, 480)), @"Fluid samples only the field inside asymmetric bleed");
+    UIView *overlay = [[UIView alloc] initWithFrame:field.bounds];
+    overlay.backgroundColor = UIColor.whiteColor;
+    [field addSubview:overlay];
+    uint8_t black[kInkColumns * kInkRows * 4] = {0};
+    pendingInk(black);
+    pendingInk = nil;
+    checkGray(field, 255, @"a clip arriving during the GPU read replaces the old Fluid pixels");
+    SGRBackdropInkSetSource(nil, NO);
+    [field removeFromSuperview];
+}
+
 static void scriptedFrames(UIWindow *window) {
     sg_source = [[InkSource alloc] initWithFrame:window.bounds];
     UIView *page = window.rootViewController.view;
@@ -525,6 +556,7 @@ static void runField(UIWindow *window) {
     if (sg_source) return;
     [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
         scriptedFrames(self.window);
+        fluidOverlay(self.window);
         runField(self.window);
     }];
 }
