@@ -94,6 +94,8 @@ BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) { re
 #endif
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) { return nil; }
 void SGRPlayerStackWithoutVolume(UIView *player, BOOL without) {}
+CGFloat SGRPlayerLiveRowBottomIn(UIView *view) { return -CGFLOAT_MAX; }
+CGFloat SGRPlayerPlayingSlotY(UIView *player) { return CGRectGetMidY(player.bounds); }
 BOOL SGRPlayerTwoColumns(void) { return NO; }
 void SGRPlayerToggleQueueSide(void) {}
 SGRPlayerQueueStyleKind SGRPlayerQueueStyle(void) { return (SGRPlayerQueueStyleKind)0; }
