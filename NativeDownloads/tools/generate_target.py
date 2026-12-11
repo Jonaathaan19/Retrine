@@ -73,6 +73,10 @@ def layout_headers(profile):
     layout = prefix
     for i in range(4):
         address, code = windows[f"layout{i}"]
+        if i < 2 and not 0 < len(code) <= 40:
+            raise ValueError(f"layout{i} guard must contain 1 to 40 bytes")
+        if i >= 2 and len(code) != 12:
+            raise ValueError(f"layout{i} guard must contain exactly 12 bytes")
         layout += (f"static const uintptr_t SAPExportLayoutOffset{i}=0x{address-profile.preferred:x};\n"
                    f"static const uint8_t SAPExportLayoutCode{i}[]={{{values(code)}}};\n")
     owner, owner_code = windows["cache_storage_owner"]
