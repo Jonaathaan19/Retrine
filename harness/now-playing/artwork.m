@@ -355,6 +355,8 @@ static NSMutableArray<NSString *> *encodedLines, *stoppedLines;
 static NSMutableDictionary<NSString *, NSString *> *encodedTranslations;
 static NSString *heldClip;
 static dispatch_semaphore_t clipEntered, clipRelease;
+static dispatch_semaphore_t clipTurnDone;
+static _Thread_local BOOL markNextClipTurn;
 static BOOL clipGateTimedOut;
 // NO, as the real writers return, when `current` says no more once the clip is under way: they ask it each frame.
 static BOOL recordClip(NSURL *file, NSString *line, NSString *translation, BOOL (^current)(void)) {
@@ -370,6 +372,7 @@ static BOOL recordClip(NSURL *file, NSString *line, NSString *translation, BOOL 
     if (hold) {
         dispatch_semaphore_signal(clipEntered);
         clipGateTimedOut = dispatch_semaphore_wait(clipRelease, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) != 0;
+        markNextClipTurn = clipTurnDone != nil;
     }
     if (current && !current()) {
         @synchronized (cacheRoot) {
@@ -391,8 +394,12 @@ BOOL SGLyricsClipWriteOverMotionWithFont(NSURL *file, NSURL *motion, NSString *p
     @synchronized (cacheRoot) { diskJobs++; }
     return recordClip(file, line, translation, current) && writeFrame(file, blue.CGImage);
 }
+static NSString *lastMotionPreview;
 CGImageRef SGLyricsClipMotionFrameWithFont(NSURL *motion, NSString *previous, NSString *line, NSString *translation,
-                                   NSString *next, double from, double seconds, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face) { return CGImageRetain(blue.CGImage); }
+                                   NSString *next, double from, double seconds, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face) {
+    @synchronized (cacheRoot) { lastMotionPreview = line; }
+    return CGImageRetain(blue.CGImage);
+}
 static BOOL harnessFailShape;
 static CGFloat harnessLastShapeRatio;
 BOOL SGMotionClipShape(NSURL *file, CGFloat ratio, NSURL *out) {
@@ -562,6 +569,10 @@ static NSUInteger posterHandoffs;
 void HarnessArtDispatch(dispatch_queue_t queue, dispatch_block_t block) {
     if (countingPoster && queue == dispatch_get_main_queue()) posterHandoffs++;
     dispatch_async(queue, block);
+    if (markNextClipTurn) {
+        markNextClipTurn = NO;
+        dispatch_async(queue, ^{ dispatch_semaphore_signal(clipTurnDone); });
+    }
 }
 extern void harnessAfterClipRequests(dispatch_block_t marker);
 extern int64_t harnessRowDelay;
@@ -2191,6 +2202,45 @@ void artworkChecks(void) {
     @synchronized (cacheRoot) {
         check(!cleanupGateTimedOut, @"held cleanup is explicitly released without a timeout");
     }
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    track(@"still-handoff", SGLockArtworkLyrics, nil,
+          @[lineOf(@"Still current", 0, 1900), lineOf(@"Still ahead", 2000, 3900)]);
+    clipEntered = dispatch_semaphore_create(0);
+    clipRelease = dispatch_semaphore_create(0);
+    clipTurnDone = dispatch_semaphore_create(0);
+    @synchronized (cacheRoot) { heldClip = @"Still ahead"; }
+    NSURL *stillFile = video(artwork());
+    check(dispatch_semaphore_wait(clipEntered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
+          @"Still prefetch holds the writer during a second system request");
+    dispatch_semaphore_t handoffEntered = dispatch_semaphore_create(0);
+    dispatch_semaphore_t handoffRelease = dispatch_semaphore_create(0);
+    Video cachedStill = objc_getAssociatedObject(artwork(), &videoKey);
+    __block BOOL oldReadable = NO, handoffDone = NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        cachedStill(CGSizeMake(24, 32), ^(NSURL *url) {
+            dispatch_semaphore_signal(handoffEntered);
+            BOOL released = dispatch_semaphore_wait(handoffRelease, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0;
+            BOOL readable = released && [url isEqual:stillFile] && [NSData dataWithContentsOfURL:url].length;
+            dispatch_async(dispatch_get_main_queue(), ^{ oldReadable = readable; handoffDone = YES; });
+        });
+    });
+    check(dispatch_semaphore_wait(handoffEntered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
+          @"cached Still completion bypasses the held prefetch off-main");
+    track(@"still-successor", SGLockArtworkLyrics, nil, @[lineOf(@"Successor", 0, 10000)]);
+    Video successor = objc_getAssociatedObject(artwork(), &videoKey);
+    __block NSURL *successorURL;
+    successor(CGSizeMake(24, 32), ^(NSURL *url) {
+        dispatch_async(dispatch_get_main_queue(), ^{ successorURL = url; });
+    });
+    // Give the writer its turn with the successor request pending before consuming the old URL.
+    dispatch_semaphore_signal(clipRelease);
+    check(dispatch_semaphore_wait(clipTurnDone, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
+          @"writer processes the track change while the cached Still completion is held");
+    clipTurnDone = nil;
+    dispatch_semaphore_signal(handoffRelease);
+    HARNESS_AWAIT(handoffDone && successorURL);
+    check(!clipGateTimedOut && oldReadable && [NSData dataWithContentsOfURL:successorURL].length,
+          @"cleanup preserves the cached Still through handoff and then serves the new track");
     choose(SGLockArtworkOff);
     background(@{@"mode": @0, @"darkness": @0});
     drainMain();
@@ -2390,7 +2440,11 @@ void artworkChecks(void) {
     harnessFutureTracks = @[harnessTrack(@"spotify:track:d2-next-4", @"Next 4")];
     cur0 = currentLookups; ahead0 = aheadLookups;
     @synchronized (cacheRoot) { diskBefore = diskJobs; }
-    track(@"d2-motion-lyrics-idle", SGLockArtworkMotionLyrics, file, @[lineOf(@"HandOff", 0, 10000)]);
+    Method thermal = class_getInstanceMethod(processClass, @selector(thermalState));
+    IMP nominal = imp_implementationWithBlock(^NSProcessInfoThermalState(id process) { return NSProcessInfoThermalStateNominal; });
+    IMP originalThermal = method_setImplementation(thermal, nominal);
+    track(@"d2-motion-lyrics-idle", SGLockArtworkMotionLyrics, file,
+          @[lineOf(@"HandOff", 0, 1900), lineOf(@"Following", 2000, 3900), lineOf(@"After warning", 4000, 5900)]);
     HARNESS_AWAIT(artwork() && [name(artwork()) containsString:file.lastPathComponent]);
     MPMediaItemArtwork *mlStill = harnessSystem()[MPMediaItemPropertyArtwork];
     [mlStill imageWithSize:CGSizeMake(24, 32)];
@@ -2401,6 +2455,72 @@ void artworkChecks(void) {
     check(preview(artwork()) != nil, @"Motion-with-lyrics animated preview works after long idle");
     HARNESS_AWAIT(aheadLookups == ahead0 + 1);
     check(aheadLookups == ahead0 + 1, @"Motion-with-lyrics animated preview wakes ahead motion fetch");
+    check(await(^BOOL {
+        @synchronized (cacheRoot) { return [lastMotionPreview isEqual:@"Following"]; }
+    }), @"first preview after idle draws the following lyric before its own ask");
+
+    clipEntered = dispatch_semaphore_create(0);
+    clipRelease = dispatch_semaphore_create(0);
+    @synchronized (cacheRoot) {
+        check(diskJobs == diskBefore, @"preview demand alone never writes a lyric clip");
+        [encodedLines removeAllObjects];
+        heldClip = @"Following";
+    }
+    NSURL *currentFile = video(artwork());
+    check(dispatch_semaphore_wait(clipEntered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
+          @"first video demand after idle starts the following lyric encode");
+    check([video(artwork()) isEqual:currentFile] && [NSData dataWithContentsOfURL:currentFile].length,
+          @"cached motion is readable while the following encode is held");
+
+    check([NSFileManager.defaultManager removeItemAtURL:currentFile error:nil], @"purge the current clip before another ask");
+    Video cold = objc_getAssociatedObject(artwork(), &videoKey);
+    __block NSURL *rewritten;
+    cold(CGSizeMake(24, 32), ^(NSURL *url) {
+        dispatch_async(dispatch_get_main_queue(), ^{ rewritten = url; });
+    });
+    dispatch_semaphore_signal(clipRelease);
+    check(await(^BOOL {
+        @synchronized (cacheRoot) { return rewritten && encodedLines.count >= 4; }
+    }), @"a purged clip is rewritten and the interrupted prefetch resumes");
+    @synchronized (cacheRoot) {
+        check(!clipGateTimedOut && [stoppedLines containsObject:@"Following"] &&
+              [encodedLines isEqual:@[@"HandOff", @"Following", @"HandOff", @"Following"]],
+              @"a current miss preempts the held encode at its next frame and runs first");
+    }
+    check(sameImage([UIImage imageWithContentsOfFile:rewritten.path], blue) && [name(artwork()) containsString:file.lastPathComponent],
+          @"yielding an encode does not blacklist motion or substitute the cover");
+    clipEntered = dispatch_semaphore_create(0);
+    clipRelease = dispatch_semaphore_create(0);
+    @synchronized (cacheRoot) { heldClip = @"After warning"; }
+    harnessPlaying = NO;
+    position = 2000; report();
+    check(sameImage([UIImage imageWithContentsOfFile:video(artwork()).path], blue),
+          @"the resumed clip plays over motion on the next line");
+    check(dispatch_semaphore_wait(clipEntered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
+          @"paused line has an in-flight speculative encode");
+    check(await(^BOOL {
+        @synchronized (cacheRoot) { return [lastMotionPreview isEqual:@"After warning"]; }
+    }), @"the speculative preview was drawn before cancellation");
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    @synchronized (cacheRoot) {
+        lastMotionPreview = nil;
+        diskBefore = diskJobs;
+    }
+    dispatch_semaphore_signal(clipRelease);
+    check(await(^BOOL {
+        @synchronized (cacheRoot) { return [stoppedLines containsObject:@"After warning"]; }
+    }), @"memory pressure cancels the speculative encode without advancing the paused line");
+    check(preview(artwork()) != nil && await(^BOOL {
+        @synchronized (cacheRoot) { return [lastMotionPreview isEqual:@"After warning"]; }
+    }), @"fresh preview demand redraws the discarded next preview on the same paused line");
+    @synchronized (cacheRoot) {
+        check(!clipGateTimedOut && diskJobs == diskBefore, @"the warning retires prior video demand until another ask");
+    }
+    check(video(artwork()) != nil && await(^BOOL {
+        @synchronized (cacheRoot) { return diskJobs == diskBefore + 1 && [encodedLines.lastObject isEqual:@"After warning"]; }
+    }), @"fresh video demand primes the discarded clip again on the same paused line");
+    method_setImplementation(thermal, originalThermal);
+    imp_removeBlock(nominal);
 
     harnessFutureTracks = nil;
     harnessPlaying = NO;

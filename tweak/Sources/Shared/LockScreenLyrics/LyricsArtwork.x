@@ -115,22 +115,29 @@ static BOOL sg_showingMotion;
 static NSUInteger sg_prefetchGeneration = 1; // under sg_lock
 static BOOL sg_settingsPending, sg_widgetCoverChanged;   // main thread
 static NSString *sg_shownID;   // the artwork handed over last, nil for none; read on sg_queue too
-static NSString *sg_aheadID;   // the next line's artwork being drawn ahead, nil for none; under sg_lock
-static BOOL sg_aheadCostly;    // its clip has many frames (drawAhead); under sg_lock
+// Under sg_lock: the next line and its scheduled work. After cancellation only the need to rebuild survives.
+static NSString *sg_aheadID;
+static SGLockLine *sg_aheadLine;
+static BOOL sg_previewScheduled, sg_clipScheduled, sg_rebuildAhead;
+static BOOL sg_aheadCostly;    // its clip has many frames
 static MPMediaItemArtwork *sg_stillArtwork; // main thread: one ordinary artwork for sg_shownID, including ready-frame resends
 static UIImage *sg_stillPreview; // last ready lyric frame in this generation, under sg_lock
 static NSString *sg_stillPreviewID; // artworkID corresponding to sg_stillPreview, under sg_lock
 static NSMutableSet<NSString *> *sg_stillPendingIDs; // pending cold ordinary renders in sg_renderGeneration, under sg_lock
 static NSObject *sg_lock;
 static dispatch_queue_t sg_queue;   // writes the clips, one at a time
-static NSString *sg_diskTrack;      // sg_queue only: trackID whose clips currently live in folder()
+static NSString *sg_diskTrack;      // published by sg_queue under sg_lock; nil throughout directory cleanup
 static BOOL sg_diskDirty = YES;     // sg_queue only: folder() may hold previous launch or track files
 // Under sg_lock: demand and cache maintenance stay FIFO, ahead of the replaceable next-line job.
 static NSMutableArray<void (^)(void)> *sg_clipRequests;
 static void (^sg_prefetch)(void);
 static BOOL sg_clipWorker;
+static NSUInteger sg_cachedHandoffs; // off-queue Still completions using the current directory, under sg_lock
 // Draws the previews, apart from the clips: one waiting behind a clip that takes seconds left the lock screen blank.
 static dispatch_queue_t sg_previewQueue;
+// The lock screen asks for clips far less often than previews. Each ask wakes only its own kind.
+static _Atomic(CFAbsoluteTime) sg_askedAt, sg_previewAskedAt;
+static const CFTimeInterval kDemandWindow = 15;
 
 static NSURL *folder(void) {
     return [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"Lyrics" isDirectory:YES];
@@ -145,10 +152,23 @@ static BOOL currentLine(SGLockLine *line) {
     @synchronized (sg_lock) { return currentLineLocked(line); }
 }
 
+static void clearAheadLocked(BOOL rebuildOnDemand) {
+    if (rebuildOnDemand) {
+        sg_prefetchGeneration++;
+        sg_askedAt = sg_previewAskedAt = 0;
+    }
+    sg_rebuildAhead = rebuildOnDemand && (sg_aheadLine || sg_rebuildAhead);
+    sg_aheadID = nil;
+    sg_aheadLine = nil;
+    sg_aheadCostly = NO;
+    sg_prefetch = nil;
+    sg_previewScheduled = sg_clipScheduled = NO;
+}
+
 static void invalidateRenders(void) {
     @synchronized (sg_lock) {
         sg_renderGeneration++;
-        sg_prefetch = nil;
+        clearAheadLocked(NO);
         sg_stillPreview = nil;
         sg_stillPreviewID = nil;
         [sg_stillPendingIDs removeAllObjects];
@@ -165,21 +185,15 @@ static void setShown(NSString *artworkID) {
     @synchronized (sg_lock) {
         if (![artworkID isEqual:sg_shownID]) sg_stillArtwork = nil;
         sg_shownID = artworkID;
-        sg_aheadID = nil;
-        sg_prefetch = nil;
-    }
-}
-
-// A clip is still worth its encoding while its line shows, or is the one drawn ahead of it.
-static BOOL stillWanted(NSString *artworkID) {
-    @synchronized (sg_lock) {
-        return [artworkID isEqualToString:sg_shownID] || [artworkID isEqualToString:sg_aheadID];
+        clearAheadLocked(NO);
     }
 }
 
 static void drainClip(void) {
     void (^next)(void);
     @synchronized (sg_lock) {
+        // A cached Still bypasses the writer, but cleanup must not overtake its completion.
+        if (sg_cachedHandoffs) { sg_clipWorker = NO; return; }
         next = sg_clipRequests.firstObject;
         if (next) [sg_clipRequests removeObjectAtIndex:0];
         else { next = sg_prefetch; sg_prefetch = nil; }
@@ -189,19 +203,32 @@ static void drainClip(void) {
     dispatch_async(sg_queue, ^{ drainClip(); });
 }
 
+static void startClipWorkerLocked(void) {
+    if (sg_clipWorker || (!sg_clipRequests.count && !sg_prefetch)) return;
+    sg_clipWorker = YES;
+    dispatch_async(sg_queue, ^{ drainClip(); });
+}
+
 static void enqueueClip(void (^job)(void), BOOL prefetch) {
     @synchronized (sg_lock) {
         if (prefetch) sg_prefetch = job;
         else [sg_clipRequests addObject:job];
-        if (sg_clipWorker) return;
-        sg_clipWorker = YES;
+        startClipWorkerLocked();
     }
-    dispatch_async(sg_queue, ^{ drainClip(); });
 }
 
-// The lock screen's last asks, as absolute times: lines are drawn ahead only while it is showing them, previews and
-// clips each by their own asks, as it asks for clips far less often.
-static _Atomic(CFAbsoluteTime) sg_askedAt, sg_previewAskedAt;
+static BOOL stillWanted(NSString *artworkID, SGLockLine *line) {
+    @synchronized (sg_lock) {
+        if (!currentLineLocked(line)) return NO;
+        if ([artworkID isEqualToString:sg_shownID]) return YES;
+        if (line != sg_aheadLine) return NO;
+        if (sg_clipRequests.count || CFAbsoluteTimeGetCurrent() - sg_askedAt > kDemandWindow) {
+            sg_clipScheduled = NO;
+            return NO;
+        }
+        return YES;
+    }
+}
 // Previews drawn ahead, by artwork ID.
 static NSCache<NSString *, UIImage *> *sg_previews;
 // Keep the composed still with its animated offer. MediaPlayer falls back to the ordinary artwork
@@ -281,20 +308,26 @@ static NSURL *writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
     // queue waits for it (writeReady), so the two never ask at once.
     __block BOOL stopped = NO;
     BOOL (^live)(void) = ^BOOL {
-        if (!stopped && !(currentLine(line) && stillWanted(artworkID))) stopped = YES;
+        if (!stopped && !stillWanted(artworkID, line)) stopped = YES;
         return !stopped;
     };
     if (!live()) return nil;
     NSURL *dir = folder();
     NSURL *file = clipFile(artworkID);
     if (!dir || !file) return nil;
-    if (![line.trackID isEqualToString:sg_diskTrack]) {
+    BOOL changeTrack;
+    @synchronized (sg_lock) {
+        if (!live()) return nil;
+        changeTrack = ![line.trackID isEqualToString:sg_diskTrack];
+        if (changeTrack) sg_diskTrack = nil;
+    }
+    if (changeTrack) {
         if (sg_diskDirty) {
             [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
             [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
             sg_diskDirty = NO;
         }
-        sg_diskTrack = line.trackID;
+        @synchronized (sg_lock) { sg_diskTrack = line.trackID; }
         if (!live()) return nil;
     }
     if ([NSFileManager.defaultManager fileExistsAtPath:file.path]) return file;
@@ -328,19 +361,38 @@ static NSURL *writeClip(NSString *artworkID, SGLockLine *line, CGSize size) {
 // drawing them on request left the lock screen on the plain cover for half a second. A clip of many frames (over
 // moving artwork, or the breathing style) waits for the lock screen's ask once the phone is warm: drawn ahead
 // line after line, it kept the encoder busy for as long as the lock screen had asked within 15 seconds.
-static void drawAhead(NSString *artworkID, SGLockLine *line) {
+static void scheduleAhead(void) {
     if (NSProcessInfo.processInfo.lowPowerModeEnabled) return;
     CFAbsoluteTime time = CFAbsoluteTimeGetCurrent();
-    CGSize size = line.size;
-    BOOL costly = line.motion || line.style == SGLyricsClipAnimated;
     BOOL warm = NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateFair;
     @synchronized (sg_lock) {
-        line.prefetchGeneration = sg_prefetchGeneration;
-        sg_aheadID = artworkID;
-        sg_aheadCostly = costly;
-        if (time - sg_previewAskedAt <= 15) dispatch_async(sg_previewQueue, ^{ previewFor(artworkID, line, size); });
-        if (time - sg_askedAt <= 15 && !(costly && warm)) enqueueClip(^{ writeClip(artworkID, line, size); }, YES);
+        SGLockLine *line = sg_aheadLine;
+        if (!line) {
+            if (sg_rebuildAhead && (sg_askedAt || sg_previewAskedAt))
+                dispatch_async(dispatch_get_main_queue(), ^{ tick(); });
+            return;
+        }
+        NSString *artworkID = sg_aheadID;
+        if (!sg_previewScheduled && time - sg_previewAskedAt <= kDemandWindow) {
+            sg_previewScheduled = YES;
+            dispatch_async(sg_previewQueue, ^{ previewFor(artworkID, line, line.size); });
+        }
+        if (!sg_clipScheduled && time - sg_askedAt <= kDemandWindow && !(sg_aheadCostly && warm)) {
+            sg_clipScheduled = YES;
+            enqueueClip(^{ writeClip(artworkID, line, line.size); }, YES);
+        }
     }
+}
+
+static void drawAhead(NSString *artworkID, SGLockLine *line) {
+    @synchronized (sg_lock) {
+        line.prefetchGeneration = sg_prefetchGeneration;
+        sg_rebuildAhead = NO;
+        sg_aheadID = artworkID;
+        sg_aheadLine = line;
+        sg_aheadCostly = line.motion || line.style == SGLyricsClipAnimated;
+    }
+    scheduleAhead();
 }
 
 API_AVAILABLE(ios(26.0))
@@ -359,10 +411,12 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
             UIImage *ready = [sg_previews objectForKey:artworkID];
             if (ready) {
                 completion(ready);
+                scheduleAhead();
                 return;
             }
             dispatch_async(sg_previewQueue, ^{
                 completion(previewFor(artworkID, line, size));
+                scheduleAhead();
                 static NSUInteger told;
                 if (told++ < 10) SGLog(@"lock lyrics: preview of %@ was not drawn ahead", artworkID);
             });
@@ -372,22 +426,39 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
             if (!currentLine(line) || !stillShown(artworkID)) { completion(nil); return; }
             sg_askedAt = CFAbsoluteTimeGetCurrent();
             SGLockMotionNoteDemand();
-            enqueueClip(^{
-                // A line already sung by the time its turn comes is not drawn.
-                if (!stillShown(artworkID)) {
-                    completion(nil);
-                    return;
-                }
-                NSURL *url = writeClip(artworkID, line, size);
+            void (^deliver)(NSURL *) = ^(NSURL *url) {
                 if (url && line.motion) {
                     // A cache hit can follow an encode before main has processed its timer.
                     // Check the playback clock at delivery for every moving-artwork request.
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (stillShown(artworkID)) tick();
                         completion(currentLine(line) && stillShown(artworkID) ? url : nil);
+                        scheduleAhead();
                     });
-                } else completion(currentLine(line) && stillShown(artworkID) ? url : nil);
-            }, NO);
+                } else {
+                    completion(currentLine(line) && stillShown(artworkID) ? url : nil);
+                    scheduleAhead();
+                }
+            };
+            // Writers publish by atomic rename. A matching directory can be read during another encode.
+            NSURL *file = clipFile(artworkID);
+            BOOL hit;
+            @synchronized (sg_lock) {
+                hit = currentLineLocked(line) && [artworkID isEqual:sg_shownID] &&
+                    [line.trackID isEqualToString:sg_diskTrack] && [NSFileManager.defaultManager fileExistsAtPath:file.path];
+                if (hit && !line.motion) sg_cachedHandoffs++;
+            }
+            if (hit) {
+                deliver(file);
+                if (!line.motion) {
+                    @synchronized (sg_lock) {
+                        sg_cachedHandoffs--;
+                        if (!sg_cachedHandoffs) startClipWorkerLocked();
+                    }
+                }
+            } else {
+                enqueueClip(^{ deliver(writeClip(artworkID, line, size)); }, NO);
+            }
         }];
     if (SGFlag(SGKeyLockScreenKeepWidgetCover, NO)) {
         sg_stillArtwork = nil;
@@ -802,17 +873,22 @@ static NSTimeInterval update(void) {
         NSString *artworkID = [NSString stringWithFormat:@"%@-%ld%@%@%@-%@-%@-%@-%@", trackID, (long)index, resting ? @"r" : @"",
                                subtitleTag, reading, sg_lyricsKey, coverToken, backgroundID, look];
         recordArtArmed(state, trackID, lines, YES, rawPosition, delayMs, sampledAt);
-        if ([artworkID isEqualToString:sg_shownID] && !sg_widgetCoverChanged) return wait;
-        sg_widgetCoverChanged = NO;
-        if (![sg_shownID hasPrefix:trackID]) SGLog(@"lock lyrics: lines offered for %@", trackID);
-        if (motion && ![sg_shownID hasSuffix:[@"-" stringByAppendingString:look]]) SGLog(@"lock lyrics: the lines of %@ over %@", trackID, motion.lastPathComponent);
-        sg_shownURI = SGURIString(state.track.URI);
-        sg_deferredClear = NO;
-        setShown(artworkID);
-        SGLockMotionShowPlain(NO);
-        SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork:
-                                               artworkFor(artworkID, lineAt(lines, index, resting, motion, sg_cover, style, layout, textSize, face, dimmed, background, size))},
-                              state.track.trackTitle);
+        if ([artworkID isEqualToString:sg_shownID] && !sg_widgetCoverChanged) {
+            @synchronized (sg_lock) {
+                if (!sg_rebuildAhead || !(sg_askedAt || sg_previewAskedAt)) return wait;
+            }
+        } else {
+            sg_widgetCoverChanged = NO;
+            if (![sg_shownID hasPrefix:trackID]) SGLog(@"lock lyrics: lines offered for %@", trackID);
+            if (motion && ![sg_shownID hasSuffix:[@"-" stringByAppendingString:look]]) SGLog(@"lock lyrics: the lines of %@ over %@", trackID, motion.lastPathComponent);
+            sg_shownURI = SGURIString(state.track.URI);
+            sg_deferredClear = NO;
+            setShown(artworkID);
+            SGLockMotionShowPlain(NO);
+            SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork:
+                                                   artworkFor(artworkID, lineAt(lines, index, resting, motion, sg_cover, style, layout, textSize, face, dimmed, background, size))},
+                                  state.track.trackTitle);
+        }
         if (index + 1 < (NSInteger)lines.count) {
             NSString *ahead = [NSString stringWithFormat:@"%@-%ld%@%@-%@-%@-%@-%@", trackID, (long)index + 1,
                                translationTag(translationAt(lines, index + 1, NO)), reading, sg_lyricsKey, coverToken, backgroundID, look];
@@ -928,9 +1004,7 @@ static void startLyricsArtwork(BOOL replay) {
             usingBlock:^(NSNotification *note) {
                 // Keep the displayed still and outstanding system requests, not speculative lines.
                 @synchronized (sg_lock) {
-                    sg_prefetchGeneration++;
-                    sg_askedAt = sg_previewAskedAt = 0;
-                    sg_prefetch = nil;
+                    clearAheadLocked(YES);
                     [sg_previews removeAllObjects];
                 }
             }];
@@ -1053,7 +1127,7 @@ static void startLyricsArtwork(BOOL replay) {
         }
         // A hot phone, or Low Power Mode, puts the lines still over the cover, and the chosen look comes back after,
         // paused too: the paused line's offer changes. A clip of many frames drawn ahead, queued or under way, is let
-        // go from Fair up or in Low Power Mode, as drawAhead no longer starts one there; the line showing keeps its own.
+        // go from Fair up or in Low Power Mode, as scheduleAhead no longer starts one there; the line showing keeps its own.
         for (NSNotificationName name in @[NSProcessInfoThermalStateDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) {
@@ -1062,10 +1136,7 @@ static void startLyricsArtwork(BOOL replay) {
                 NSProcessInfo *info = NSProcessInfo.processInfo;
                 if (info.thermalState >= NSProcessInfoThermalStateFair || info.lowPowerModeEnabled) {
                     @synchronized (sg_lock) {
-                        if (sg_aheadCostly) {
-                            sg_prefetch = nil;
-                            sg_aheadID = nil;
-                        }
+                        if (sg_aheadCostly || info.lowPowerModeEnabled) clearAheadLocked(YES);
                     }
                 }
                 tick();
