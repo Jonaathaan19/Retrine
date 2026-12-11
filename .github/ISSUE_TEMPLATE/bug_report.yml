@@ -29,8 +29,10 @@ body:
     id: spotify-version
     attributes:
       label: Spotify 버전 / Spotify version
-      description: 모드 설정 → 모드 → Spotify. 지원 버전은 9.1.90과 9.2.0(배포 기준 버전)입니다. / Mod Settings → Mod → Spotify. Supported versions are 9.1.90 and 9.2.0 (release base).
-      placeholder: "9.2.0"
+      description: |
+        모드 설정 → 모드 → Spotify. 지원 버전은 9.1.90, 9.2.0, 9.2.2(배포 및 Pixie 기준 버전), 9.2.4입니다. 9.2.6은 동작할 가능성이 있습니다. 9.2.4와 9.2.6은 일치하는 Pixie 프로필이 없으므로 PIXIE=0으로 빌드하세요. WireGuard도 꺼야 합니다(WIREGUARD=0).
+        Mod Settings → Mod → Spotify. Supported versions are 9.1.90, 9.2.0, 9.2.2 (release base and primary Pixie target), and 9.2.4. Version 9.2.6 likely works. Build 9.2.4 or 9.2.6 with PIXIE=0 WIREGUARD=0: neither has an exact Pixie profile or WireGuard support.
+      placeholder: "9.2.2"
     validations:
       required: true
   - type: input

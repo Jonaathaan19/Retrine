@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2">
+  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-526A86" alt="GPL-3.0"></a>
@@ -121,7 +121,7 @@ Imported lyrics, Spicy Lyrics, BiniLyrics, LyricsPlus, Musixmatch, Unison, Deeze
 
 | Component | Supported versions |
 |---|---|
-| Spotify | Decrypted IPA of **9.1.90**, **9.2.0**, or **9.2.2** (release base). **9.2.4** is listed as likely working, not supported: the default IPA build rejects it because Pixie and WireGuard only accept versions they were checked against, so build with `PIXIE=0 WIREGUARD=0` to try it. If Retrine detects a version outside both lists, it warns without blocking launch. |
+| Spotify | Retrine supports decrypted IPAs of **9.1.90**, **9.2.0**, **9.2.2** (release base and primary Pixie target), and **9.2.4**. **9.2.6** likely works but is not supported. Build 9.2.4 or 9.2.6 with `PIXIE=0 WIREGUARD=0`: neither has an exact Pixie profile or WireGuard support. For versions outside both lists, Retrine warns without blocking launch. |
 | Redesign | **iOS 26+** |
 | Spotify's own look | iOS 16.1+ |
 | Live Activity | iOS 17+ |

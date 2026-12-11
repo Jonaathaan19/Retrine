@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2">
+  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-526A86" alt="GPL-3.0"></a>
@@ -121,7 +121,7 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 
 | 항목 | 지원 범위 |
 |---|---|
-| Spotify | **9.1.90**, **9.2.0**, **9.2.2**(배포 기준 버전)의 복호화된 IPA. **9.2.4**는 동작할 가능성이 있는 버전이며 정식 지원 대상은 아닙니다. Pixie와 WireGuard는 확인된 버전만 받아들이므로 기본 IPA 빌드는 9.2.4를 거부합니다. 시험하려면 `PIXIE=0 WIREGUARD=0`으로 빌드하세요. Retrine이 감지한 버전이 두 목록에 모두 없으면 경고를 표시하지만 앱 실행을 막지는 않습니다. |
+| Spotify | **9.1.90**, **9.2.0**, **9.2.2**(배포 및 Pixie 기준 버전), **9.2.4**의 복호화된 IPA를 지원합니다. **9.2.6**은 동작할 가능성이 있지만 정식 지원 대상은 아닙니다. 9.2.4나 9.2.6으로 빌드할 때는 `PIXIE=0 WIREGUARD=0`을 지정하세요. 두 버전 모두 빌드와 정확히 일치하는 Pixie 프로필이 없고 WireGuard 지원 대상도 아닙니다. 두 호환성 목록에 없는 버전에서는 경고를 표시하지만 앱 실행을 막지는 않습니다. |
 | 재설계 화면 | **iOS 26 이상** |
 | Spotify 기본 화면 | iOS 16.1 이상 |
 | Live Activity | iOS 17 이상 |
