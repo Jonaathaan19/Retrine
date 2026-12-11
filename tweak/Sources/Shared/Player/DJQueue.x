@@ -145,20 +145,29 @@ static NSArray *acceptedPhysical(SPTPlayerState *state) {
 @end
 NSNotificationName const SGDJQueueDidChangeNotification = @"SGDJQueueDidChange";
 static SGDJPlayableSnapshot *sPlayable;
+static BOOL sPlayableMissed;
 static BOOL playableCurrent(void) {
     return sDJActive && sSetDeterminate && sessionPlayer && sessionPlayer == SGPublishedPlayer() &&
         sQueueDomain && sQueueDomain == SGPlayerPublishedSourceEpoch() &&
         sProjectedPublication == SGPlayerPublicationSerial() && sProjectionInput == SGPlayerState();
 }
+static BOOL playableMatchesProjection(void) {
+    return sPlayable && sPlayable.owner == sessionPlayer && sPlayable.domain == sQueueDomain &&
+        sPlayable.session == sQueueSessionGeneration && sPlayable.epoch == sSetEpoch && sPlayable.projection == sShownRows;
+}
 SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void) {
-    if (!NSThread.isMainThread || !playableCurrent() || sPlayable.owner != sessionPlayer ||
-        sPlayable.domain != sQueueDomain || sPlayable.session != sQueueSessionGeneration ||
-        sPlayable.epoch != sSetEpoch || sPlayable.projection != sShownRows) return nil;
+    if (!NSThread.isMainThread) return nil;
+    if (!playableCurrent() || !playableMatchesProjection()) {
+        if (sPlayable) sPlayableMissed = YES;
+        return nil;
+    }
     return sPlayable;
 }
 static void publishPlayable(void) {
-    if (SGDJQueuePlayableSnapshot()) return;
-    if (playableCurrent()) {
+    BOOL current = playableCurrent();
+    if (current && playableMatchesProjection()) {
+        if (!sPlayableMissed) return;
+    } else if (current) {
         SGDJPlayableSnapshot *snapshot = [SGDJPlayableSnapshot new];
         snapshot.owner = sessionPlayer; snapshot.domain = sQueueDomain; snapshot.session = sQueueSessionGeneration;
         snapshot.epoch = sSetEpoch; snapshot.projection = sShownRows;
@@ -167,6 +176,7 @@ static void publishPlayable(void) {
         snapshot.tracks = tracks; sPlayable = snapshot;
     } else if (sPlayable) sPlayable = nil;
     else return;
+    sPlayableMissed = NO;
     static BOOL scheduled;
     if (scheduled) return;
     scheduled = YES;

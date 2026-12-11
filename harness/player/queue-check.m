@@ -1541,6 +1541,12 @@ static void run(void) {
     [musicList tableView:musicTable didSelectRowAtIndexPath:second];
     check(selectedSet == djSet && selectedIndex == 1 && [musicList trackAt:second] == djSecond &&
           player.currentQueue.track == playingBeforePick, @"reordered DJ occurrence is picked through its new snapshot only");
+    djSet = nil;
+    [musicList playerStateDidReport:state];
+    check([musicList trackAt:first] == djFirst && [musicList trackAt:second] == djSecond,
+          @"a report before DJ history catches up keeps the displayed occurrences");
+    [NSNotificationCenter.defaultCenter postNotificationName:SGDJQueueDidChangeNotification object:nil];
+    check(musicTable.numberOfSections == upcomingSection, @"an authoritative indeterminate DJ notification clears the occurrences");
     player.delayFetch = NO;
     [state setValue:regularContext forKey:@"contextURI"];
     [musicList playerStateDidReport:state];

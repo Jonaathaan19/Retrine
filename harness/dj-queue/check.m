@@ -1576,7 +1576,20 @@ static void playableSnapshot(void) {
     SPTPlayerTrack *unknown = song(@"unknown",@"spotify:track:unknown"); [unknown setValue:@{} forKey:@"metadata"];
     reportCurrent(unknown,future); drain(); HARNESS_CHECK(changes == 6 && !shown);
     reportCurrent(nextSet,future); drain(); HARNESS_CHECK(changes == 7 && shown);
-    send(snapshot(@"spotify:album:ordinary")); drain(); HARNESS_CHECK(changes == 8 && !shown);
+    before = shown;
+    SEL report = @selector(playerStateDidReport:);
+    Method method = class_getInstanceMethod(SGDJHistory.class,report);
+    IMP original = method_getImplementation(method);
+    IMP readFirst = imp_implementationWithBlock(^(SGDJHistory *history, SPTPlayerState *published){
+        HARNESS_CHECK(!SGDJQueuePlayableSnapshot());
+        ((void (*)(id,SEL,id))original)(history,report,published);
+    });
+    method_setImplementation(method,readFirst);
+    send([source.state copy]);
+    method_setImplementation(method,original);
+    imp_removeBlock(readFirst);
+    drain(); HARNESS_CHECK(changes == 8 && shown == before && shown == SGDJQueuePlayableSnapshot());
+    send(snapshot(@"spotify:album:ordinary")); drain(); HARNESS_CHECK(changes == 9 && !shown);
     [NSNotificationCenter.defaultCenter removeObserver:observer];
 }
 static void renderedMetadata(void) {

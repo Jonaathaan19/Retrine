@@ -2040,11 +2040,15 @@ static const CGFloat kSnapDistance = 200;
 }
 
 - (void)playerStateDidReport:(SPTPlayerState *)state {
-    if (self.isViewLoaded) [self takeState:state];
+    if (!self.isViewLoaded) return;
+    // History may not have received this publication yet; its notification resolves the miss.
+    if (_displayedDJ && _djOwned && _reportPlayer == SGPublishedPlayer() && djOwnsQueue(state) &&
+        [self queueIsVisible] && !SGDJQueuePlayableSnapshot()) return;
+    [self takeState:state];
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
-    if (self.isViewLoaded) [self takeState:state];
+    [self playerStateDidReport:state];
 }
 
 #pragma mark - the covers
