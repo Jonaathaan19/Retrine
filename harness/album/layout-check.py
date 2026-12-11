@@ -18,6 +18,7 @@ CARD = ["-spotifyglass.redesign.album.fullCover", "NO"]
 # Spotify's square where a 402pt phone measured it, 76pt down the header.
 PHONE_COVER = ["-coverTop", "76"]
 CASES = {
+    "scroll": ("iPhone", MOTION_OFF),
     "text-size": ("iPhone", MOTION_OFF),
     "resize-card": ("iPad", MOTION_OFF + CARD),
     "beside-scrim": ("iPad", MOTION_OFF + ["-spotifyglass.redesign.album.fullCover", "YES"]),

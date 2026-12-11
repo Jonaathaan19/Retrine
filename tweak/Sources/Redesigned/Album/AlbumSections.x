@@ -25,6 +25,7 @@
 // kept cells are given the gap the spacers used to draw and their content is pinned under it.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRRefit.h"
 #import "Album.h"
 #import "AlbumNotes.h"
 
@@ -35,10 +36,16 @@ static char kSettledKey; // the cell's settled height, its lead, and the width a
 
 void SGRAlbumNotesChanged(UIView *page) {
     SGForEachView(page, ^(UIView *view) {
-        if ([view isKindOfClass:UICollectionViewCell.class] && objc_getAssociatedObject(view, &kSettledKey))
-            SGRRestoreCell((UICollectionViewCell *)view, &kSettledKey);
-        if ([view isKindOfClass:UICollectionView.class])
-            [((UICollectionView *)view).collectionViewLayout invalidateLayout];
+        if (![view isKindOfClass:UICollectionViewCell.class] || !objc_getAssociatedObject(view, &kSettledKey)) return;
+        UICollectionViewCell *cell = (UICollectionViewCell *)view;
+        if (!SGRFindByIdentifier(cell.contentView, @"Album.Copyright", NULL)) return;
+        UIView *parent = cell.superview;
+        while (parent && ![parent isKindOfClass:UICollectionView.class]) parent = parent.superview;
+        UICollectionView *list = (UICollectionView *)parent;
+        NSIndexPath *path = [list indexPathForCell:cell];
+        if (!path) return;
+        SGRRestoreCell(cell, &kSettledKey);
+        SGRRefitItems(list, @[path]);
     });
 }
 

@@ -444,6 +444,8 @@ static SGRCoverRender *renderCover(UIImage *cover, SGRCoverDrawing d) {
 @property (nonatomic, readonly) SGRHeroVeil *veil;
 @end
 
+static UIView *arrangedHeaderItem(UIView *header);
+
 @implementation SGRAlbumHero {
     CAGradientLayer *_dissolve;
     CALayer *_shadow;   // under the square, which clips and so cannot cast its own
@@ -1147,6 +1149,7 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
         CGFloat ratio = (size.width > 0 && size.height > 0) ? size.height / size.width : 0;
         _motionAspect = ratio > 0 ? ratio : 1.0;
     }
+    if (before != _motionAspect) [SGRAlbumPageOf(self) setNeedsLayout];
     if (before || _motionAspect) [self.superview setNeedsLayout];
     if (shown && _adaptive && !_stillFile) [self sgr_readStill:_clip.file];
     [CATransaction begin];
@@ -1190,6 +1193,11 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
     BOOL front = !_resigning && state == UIApplicationStateActive;
     BOOL visible = !_background && state != UIApplicationStateBackground &&
                    [_clipPage visibleInViewport:SGRViewInViewport(self, SGRSettledPlayerRect(self.window))];
+    // The first decoded frame reserves the clip's height above the tracks. Don't move them under a scroll.
+    if (visible && !_motionAspect && CGRectIsEmpty(_besideFrame) && arrangedHeaderItem(self.superview)) {
+        UIScrollView *scroll = SGRStretchHeroScrollAbove(self);
+        if (scroll.contentOffset.y + scroll.adjustedContentInset.top > 0) visible = NO;
+    }
     BOOL may = SGMotionHeaderMayPlay(visible, front, SGRReduceMotion(),
                                    SGRMotionHeldForPowerOrHeat(), UIAccessibilityIsVideoAutoplayEnabled());
     [_clip updateVisible:visible active:front mayPlay:may];
@@ -1739,7 +1747,9 @@ static void applyHeader(UIView *header, UIView *page) {
     BOOL requestCleared = NO;
     if (fullBleed && size.width >= kMinHero && (requestActive || size.height >= kMinHero)) {
         CGFloat targetHeight = round(size.width * artworkAspect) + kArtworkTitleGap + stackedContentHeight + SGRHeaderInfoBottom;
-        applyHeightRequest(header, headerItem, targetHeight);
+        // The arranged item takes the new height after this pass; lay out its info before the next scroll.
+        if (applyHeightRequest(header, headerItem, targetHeight))
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakPage setNeedsLayout]; });
     } else if (!fullBleed) {
         requestCleared = clearHeightRequest(header);
     }

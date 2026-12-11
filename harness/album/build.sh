@@ -7,7 +7,7 @@ rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/AlbumHarness.app"
 
 # SGRAmoled.x: the redesign's AMOLED rule paints the page as the phone does (a low grey field shows black).
 for f in Shared/Fonts/Fonts.x Redesigned/Album/AlbumField.x Redesigned/Album/AlbumHeader.x Redesigned/Album/AlbumRows.x Redesigned/Album/AlbumSections.x \
-         Redesigned/Kit/SGRAmoled.x Redesigned/Kit/SGRHeaderAppearance.x; do
+         Redesigned/Kit/SGRAmoled.x Redesigned/Kit/SGRHeaderAppearance.x Redesigned/Kit/SGRPageLayout.x; do
     name=$(basename "$f" .x)
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$f" > "$OUT/gen/$name.m"
 done

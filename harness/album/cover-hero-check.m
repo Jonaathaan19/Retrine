@@ -315,6 +315,9 @@ static BOOL tallPageTest(void) { return [NSProcessInfo.processInfo.arguments con
 @interface WindowedTallClip : CoverReadyClip @end
 @implementation WindowedTallClip
 - (CGSize)videoSize { return CGSizeMake(96, 128); }
+- (void)updateVisible:(BOOL)visible active:(BOOL)active mayPlay:(BOOL)mayPlay {
+    if (visible) [super updateVisible:visible active:active mayPlay:mayPlay];
+}
 @end
 @interface PageClip : SGRHeaderClip
 - (void)playInFixture;

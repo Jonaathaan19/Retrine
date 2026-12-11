@@ -43,7 +43,15 @@ func configure<Props>(_ cell: UICollectionViewCell, _ props: Props) -> UIView {
     return cell.contentView
 }
 
-public class ReleasesViewController: UIViewController {}
+private struct Item { let configuration: ElementContentConfiguration<ReleasesPageItem> }
+private struct Entry { let item: Item }
+private struct Section { let items: [Int] }
+private struct Snapshot { let sections: [Section]; let items: [Int: Entry] }
+private struct Source { let contentSnapshot: Snapshot }
+private struct Renderer { let contentDataSource: Source }
+public class ReleasesViewController: UIViewController {
+    fileprivate var collectionViewRenderer: Renderer?
+}
 
 @objc(SGRReleasesPageFixture)
 public final class SGRReleasesPageFixture: NSObject {
@@ -61,4 +69,16 @@ public final class SGRReleasesPageFixture: NSObject {
 
     @objc(controller)
     public static func controller() -> UIViewController { ReleasesViewController() }
+
+    @objc(setAlbums:on:)
+    public static func setAlbums(_ albums: [String], on controller: ReleasesViewController) {
+        var items = [Int: Entry]()
+        for (i, album) in albums.enumerated() {
+            guard let url = URL(string: album) else { return }
+            let props = ReleasesPageItem.releaseRow(.init(id: album, uri: url))
+            items[i] = Entry(item: Item(configuration: ElementContentConfiguration(id: album, props: props)))
+        }
+        let snapshot = Snapshot(sections: [Section(items: Array(albums.indices))], items: items)
+        controller.collectionViewRenderer = Renderer(contentDataSource: Source(contentSnapshot: snapshot))
+    }
 }

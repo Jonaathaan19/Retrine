@@ -6,6 +6,7 @@
 // 9.2.2's models under Spotify's module names (release-rows-*.swift).
 #import "Redesigned/Artist/ArtistHiddenReleases.h"
 #import "../tabbar/touch.h"
+#import "../shared/scroll-list.h"
 
 // Spotify's own hold on a row (RetrievalRowElement's didLongPressRow), inside the cell as on the phone; each one that
 // begins is noted by the title of its row.
@@ -27,6 +28,7 @@ static NSMutableArray<NSString *> *nativeHolds;
 + (UIView *)releaseRow:(NSString *)album albumV4:(BOOL)albumV4 in:(UICollectionViewCell *)cell;
 + (UIView *)titleRow:(NSString *)title in:(UICollectionViewCell *)cell;
 + (UIViewController *)controller;
++ (void)setAlbums:(NSArray<NSString *> *)albums on:(UIViewController *)controller;
 @end
 
 static NSString *const kHiddenArtist = @"spotify:artist:7n2wHs1TKAczGzO7Dd2rGr";
@@ -83,7 +85,7 @@ static void expectOnlyWonderDropped(UICollectionView *list, NSArray<NSArray *> *
         BOOL wonder = dropped && [items[i][2] isEqual:@"Wonder"];
         CGFloat expected = wonder ? 0 : [items[i][1] doubleValue];
         if (fabs(height - expected) > 0.5 || cell.contentView.hidden != wonder)
-            HARNESS_FAIL(@"%@ is %.1fpt (content hidden %d), not %.1fpt", items[i][2], height, cell.contentView.hidden, expected);
+            HARNESS_FAIL(@"%@ is %.1fpt (content hidden %d), not %.1fpt with Wonder dropped=%d", items[i][2], height, cell.contentView.hidden, expected, dropped);
     }
 }
 
@@ -131,6 +133,90 @@ static UILabel *labelTitled(UIView *root, NSString *text) {
 
 static void verifyHeldRelease(UINavigationController *navigation, UICollectionView *list, SGRListSource *source);
 static void verifyDroppedRelease(UINavigationController *navigation, UICollectionView *list, SGRListSource *source);
+
+static void verifyDiscographyScroll(UINavigationController *navigation) {
+    UIViewController *releases = [SGRReleasesPageFixture controller];
+    UICollectionView *list = scrollList(releases.view, 120);
+    list.accessibilityIdentifier = @"Releases.Page.CollectionView";
+    SGRListSource *source = [SGRListSource new];
+    NSMutableArray *albums = [NSMutableArray array], *rows = [NSMutableArray array];
+    NSMutableArray *heights = [NSMutableArray array];
+    for (NSInteger i = 0; i < 24; i++) {
+        NSString *uri = i == 20 ? kAlbumWonder : [NSString stringWithFormat:@"spotify:album:%022ld", (long)i];
+        [albums addObject:uri];
+        [rows addObject:@[@"Fixture.ShowAll", @72, @"Release", uri]];
+        [heights addObject:i == 20 ? @0 : @72];
+    }
+    [SGRReleasesPageFixture setAlbums:albums on:releases];
+    source.items = rows;
+    static char sourceKey;
+    objc_setAssociatedObject(list, &sourceKey, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    list.dataSource = source;
+    [navigation pushViewController:releases animated:NO];
+    HarnessWhen(@"first discography rows", ^BOOL { return list.visibleCells.count > 0; }, ^{
+        SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, @"Wonder", @"Shawn Mendes", YES);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            scrollExpect(list, 0, heights, YES);
+            CGFloat end = 23 * 72 - list.bounds.size.height;
+            for (CGFloat y = 144; y < end; y += 144) {
+                list.contentOffset = CGPointMake(0, y);
+                scrollExpect(list, y, heights, YES);
+            }
+            for (CGFloat y = end; y > 0; y -= 144) {
+                list.contentOffset = CGPointMake(0, y);
+                scrollExpect(list, y, heights, YES);
+            }
+            list.contentOffset = CGPointZero;
+            scrollExpect(list, 0, heights, YES);
+            SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, nil, nil, NO);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                heights[20] = @72;
+                scrollExpect(list, 0, heights, YES);
+                NSLog(@"[harness] PASS artist hidden releases: Music and Show all, reuse, offscreen hide/show and stable scroll");
+                exit(0);
+            });
+        });
+    });
+}
+
+static void scrollMusic(UICollectionView *list, NSArray<NSNumber *> *heights, CGFloat y, CGFloat step,
+                        UINavigationController *navigation) {
+    list.contentOffset = CGPointMake(0, y);
+    [list layoutIfNeeded];
+    // A video row can suppress its already measured heading and spacer on the next main-queue turn.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CGFloat end = [[heights valueForKeyPath:@"@sum.self"] doubleValue] - list.bounds.size.height;
+        scrollExpect(list, y, heights, step < 0 || y == end);
+        if (y == end && step > 0) {
+            [list.collectionViewLayout invalidateLayout];
+            scrollExpect(list, end, heights, YES);
+            scrollMusic(list, heights, end - step, -step, navigation);
+        } else if (step < 0 && y == 0) {
+            verifyDiscographyScroll(navigation);
+        } else {
+            scrollMusic(list, heights, step > 0 ? MIN(y + step, end) : MAX(y + step, 0), step, navigation);
+        }
+    });
+}
+
+static void verifyMusicScroll(UINavigationController *navigation, UICollectionView *flow, SGRListSource *source) {
+    UICollectionView *list = scrollList(flow.superview, 150);
+    [flow removeFromSuperview];
+    NSMutableArray *items = [NSMutableArray array], *heights = [NSMutableArray array];
+    for (NSInteger i = 0; i < 24; i++) {
+        if (i == 8) {
+            [items addObjectsFromArray:@[@[@"", @16], @[@"Components.UI.SectionHeadingHome", @36, @"Videos"],
+                                         @[@"Components.UI.MusicVideoShelfHeader", @224]]];
+            [heights addObjectsFromArray:@[@0, @0, @0]];
+        }
+        NSString *title = [NSString stringWithFormat:@"Track %ld", (long)i];
+        [items addObject:@[@"Components.UI.RetrievalRowElementUI", @64, title]];
+        [heights addObject:@64];
+    }
+    source.items = items;
+    list.dataSource = source;
+    scrollMusic(list, heights, 0, 128, navigation);
+}
 
 static void verifyHiddenReleases(UINavigationController *navigation, UIView *header, UICollectionView *list, SGRListSource *source) {
     NSArray<NSArray *> *items = source.items;
@@ -229,9 +315,7 @@ static void verifyDroppedRelease(UINavigationController *navigation, UICollectio
                     [navigation popViewControllerAnimated:NO];
                     HarnessWhen(@"the Music list brought the release back", ^BOOL { return wonderHeight(list, source.items, 64); }, ^{
                         expectOnlyWonderDropped(list, source.items, NO);
-                        NSLog(@"[harness] PASS artist hidden releases: one release dropped from the Music list and Show all, "
-                              "through a reload, and back on both");
-                        exit(0);
+                        verifyMusicScroll(navigation, list, source);
                     });
                 });
             });

@@ -20,6 +20,7 @@
 #import "faces-check.h"
 #import "more-check.h"
 #import "Album.h"
+#import "AlbumNotes.h"
 #import "beside-check.h"
 #import "layout-check.h"
 #import "download-background-check.h"
@@ -376,6 +377,7 @@ static void verifyAlbumActions(UIView *root) {
 @implementation _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView @end
 
 @interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell
+@property (nonatomic) CGFloat rowHeight;
 // The text size the cell reports, so a check can change it under a settled cell the way Settings does.
 - (void)sg_setTextSize:(NSString *)category;
 @end
@@ -387,6 +389,12 @@ static void verifyAlbumActions(UIView *root) {
 }
 - (void)sg_setTextSize:(NSString *)category {
     _sgTextSize = category ? [UITraitCollection traitCollectionWithPreferredContentSizeCategory:category] : nil;
+}
+- (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
+    if (!self.rowHeight) return [super preferredLayoutAttributesFittingAttributes:attributes];
+    UICollectionViewLayoutAttributes *answer = [attributes copy];
+    answer.size = CGSizeMake(attributes.size.width, self.rowHeight);
+    return answer;
 }
 @end
 
@@ -403,6 +411,56 @@ static void verifyAlbumActions(UIView *root) {
 
 @interface MockAlbum_PageImpl20FooterStructuredDataView : UIView @end
 @implementation MockAlbum_PageImpl20FooterStructuredDataView @end
+
+#import "../shared/scroll-list.h"
+
+@interface ScrollAlbumSource : NSObject <UICollectionViewDataSource> @end
+@implementation ScrollAlbumSource
+- (NSInteger)collectionView:(UICollectionView *)list numberOfItemsInSection:(NSInteger)section { return 26; }
+- (UICollectionViewCell *)collectionView:(UICollectionView *)list cellForItemAtIndexPath:(NSIndexPath *)path {
+    _TtC12Element_List18CollectionViewCell *cell = [list dequeueReusableCellWithReuseIdentifier:@"cell" forIndexPath:path];
+    for (UIView *old in cell.contentView.subviews) [old removeFromSuperview];
+    cell.rowHeight = path.item == 25 ? 47 : 64;
+    if (path.item < 24) {
+        [cell.contentView addSubview:[MockRetrievalListStructuredDataView new]];
+    } else {
+        UIView *footer = [MockAlbum_PageImpl20FooterStructuredDataView new];
+        [cell.contentView addSubview:footer];
+        UIView *item = [UIView new];
+        item.accessibilityIdentifier = path.item == 25 ? @"Album.Copyright" : @"Components.UI.SectionHeadingHome";
+        [footer addSubview:item];
+    }
+    return cell;
+}
+@end
+
+static void scrollAlbum(UIView *page, UIView *host) {
+    UICollectionView *list = scrollList(host, 150);
+    __attribute__((objc_precise_lifetime)) ScrollAlbumSource *source = [ScrollAlbumSource new];
+    list.dataSource = source;
+    [list layoutIfNeeded];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSInteger i = 0; i < 24; i++) [rows addObject:@64];
+    [rows addObjectsFromArray:@[@0, @(16 + 47)]];
+    CGFloat end = [[rows valueForKeyPath:@"@sum.self"] doubleValue] - list.bounds.size.height;
+    for (CGFloat y = 0; y < end; y += 128) {
+        list.contentOffset = CGPointMake(0, y);
+        scrollExpect(list, y, rows, NO);
+    }
+    list.contentOffset = CGPointMake(0, end);
+    scrollExpect(list, end, rows, YES);
+    [list.collectionViewLayout invalidateLayout];
+    SGRAlbumNotesChanged(page);
+    scrollExpect(list, end, rows, YES);
+    for (CGFloat y = end - 128; y > 0; y -= 128) {
+        list.contentOffset = CGPointMake(0, y);
+        scrollExpect(list, y, rows, YES);
+    }
+    list.contentOffset = CGPointZero;
+    scrollExpect(list, 0, rows, YES);
+    NSLog(@"[harness] PASS album scroll: notes refit kept the track positions and collapsed footer");
+    exit(0);
+}
 
 @interface MockCondensedButton : UIControl @end
 @implementation MockCondensedButton @end
@@ -1526,6 +1584,10 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
     [condensed addSubview:disc];
 
     [self.window makeKeyAndVisible];
+    if ([layoutCase() isEqual:@"scroll"]) {
+        scrollAlbum(page, _listView);
+        return YES;
+    }
     if (layoutCase()) {
         layoutRun(self.window, page, cover, scroll, artistName, ^{
             [page setNeedsLayout];

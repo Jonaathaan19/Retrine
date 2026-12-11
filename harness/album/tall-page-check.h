@@ -332,7 +332,12 @@ static void checkTallPage(UIWindow *window, BOOL unused) {
                       f.firstRow.frame.origin.y == baseRow);
 
         // 5. Tall 3:4 motion grows to 520 / title 528, yields to collapse, keeps controls hit-testable, and restores on drop/reuse.
+        f.scroll.contentOffset = CGPointMake(0, 200);
+        layoutAlbumFixture(f);
         [hero showMotion:tall];
+        layoutAlbumFixture(f); layoutAlbumFixture(f);
+        HARNESS_CHECK(f.firstRow.frame.origin.y == baseRow && f.scroll.contentOffset.y == 200);
+        f.scroll.contentOffset = CGPointZero;
         layoutAlbumFixture(f); layoutAlbumFixture(f);
         HARNESS_CHECK(hero.restHeight == 520 && fabs(name.frame.origin.y - 528) <= 0.5);
         HARNESS_CHECK(fabs(f.header.bounds.size.height - expectedTallH) <= 0.5);
@@ -804,6 +809,7 @@ static void checkTallPage(UIWindow *window, BOOL unused) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+        window.hidden = NO;
         checkTallPage(window, NO);
         exit(0);
     });
