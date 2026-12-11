@@ -11,14 +11,13 @@
 //
 // Footer: DJMFooterUnitView holds the share button, the DJ button, Connect and an empty view, not in a stack.
 // Connect and the DJ button stay Spotify's and are only moved, by a transform that survives relayout. Lyrics
-// and Queue are the Kit's glyph buttons; Queue, the Music app's list.bullet (issue #109), opens spotify:now-playing:queue.
+// and Queue use the ordinary footer's glyphs and page routing.
 // The DJ button's blue disc is masked away and the Music app's waveform drawn over it: the mask hides what the button
 // draws but not its touches or its accessibility, which stay Spotify's. With Music app icons off (SGRKeyPlayerMusicIcons)
 // Connect shows Spotify's own glyph again, Lyrics and Queue draw Spotify's Encore glyphs (SGRPlayerFooterGlyph; the
 // DJ's footer has no queue control of Spotify's to give back), and the mask and the waveform come out for the disc.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
-#import "Shared/Navigation/Links.h"
 #import "Player.h"
 
 static const CGFloat kSkipGlyphSize = 32, kFooterGlyphSize = 20;
@@ -29,7 +28,7 @@ static const CGFloat kRelocatedSlots[3] = {0.216, 0.5, 0.784};
 // The DJ button's blue disc is 48pt, a good deal more than the glyphs beside it; drawn this much of that.
 static const CGFloat kDJButtonScale = 0.88;
 static char kPrevKey, kNextKey, kPlayKey, kGlyphKey;
-static char kShareKey, kConnectKey, kDJKey, kQueueKey, kWaveKey, kDiscMaskKey, kDiscPriorMaskKey;
+static char kShareKey, kConnectKey, kDJKey, kWaveKey, kDiscMaskKey, kDiscPriorMaskKey;
 
 #pragma mark - previous and next
 
@@ -91,18 +90,6 @@ static CGFloat untransformedX(UIView *holder, UIView *view, CGPoint point) {
 static void placeHolder(UIView *holder, CGFloat from, CGFloat to, CGFloat scale) {
     CGAffineTransform transform = CGAffineTransformMake(scale, 0, 0, scale, round(to - from), 0);
     if (!CGAffineTransformEqualToTransform(holder.transform, transform)) holder.transform = transform;
-}
-
-static SGRGlyphButton *glyphButtonIn(UIView *host, const void *key, NSString *symbol, NSString *title, UIColor *tint, void (^tap)(void)) {
-    SGRGlyphButton *button = objc_getAssociatedObject(host, key);
-    if (!button) {
-        button = [SGRGlyphButton buttonWithSymbol:symbol pointSize:kFooterGlyphSize title:title];
-        button.glyph.tintColor = tint;
-        button.onTap = tap;
-        objc_setAssociatedObject(host, key, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (button.superview != host) [host addSubview:button];
-    return button;
 }
 
 // The DJ button as the Music app's waveform while Music app icons is on: an empty mask on its holder, so nothing of the
@@ -245,12 +232,8 @@ static void styleFooter(UIViewController *unit) {
     // Its view reaches far to the right of the glyph, over Queue and the DJ button: touches only over the glyph.
     if (connectHolder && glyph) SGRPlayerCoverConnect(connectHolder, glyph);
 
-    SGRGlyphButton *queue = glyphButtonIn(host, &kQueueKey, @"list.bullet", @"Queue", SGRPrimary(), ^{
-        SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
-    });
-    queue.bounds = CGRectMake(0, 0, 44, 44);
+    SGRGlyphButton *queue = SGRPlayerQueueGlyphIn(host, YES);
     parts.queue = queue;
-    SGRPlayerFooterGlyph(queue, @"queue");
 
     // Lowered first, so the DJ slot is measured against where the row is drawn.
     SGRPlayerLowerRow(host);

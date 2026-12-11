@@ -6,12 +6,17 @@
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/DJQueue.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Redesigned/Player/PlayerMix.h"
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "../harness-fail.h"
+
+NSNotificationName const SGDJQueueDidChangeNotification = @"fixture.djQueue";
+SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void) { return nil; }
+BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index) { return NO; }
 
 @implementation SPTPlayerTrack
 @end

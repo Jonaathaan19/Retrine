@@ -8,12 +8,16 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Headers/SPTPlayer.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/DJQueue.h"
 #import "Shared/Lyrics/PixieLyricsQueue.h"
 #import "Shared/Player/SGMusicSpectrum.h"
 #import "Shared/Player/SleepTimer.h"
 
 // No Spotify audio unit in the UI mock.
 static NSUInteger spectrumReaders;
+NSNotificationName const SGDJQueueDidChangeNotification = @"fixture.djQueue";
+SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void) { return nil; }
+BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index) { return NO; }
 NSUInteger SGRHarnessSpectrumReaders(void) { return spectrumReaders; }
 void SGMusicSpectrumAddReader(void) { spectrumReaders++; }
 void SGMusicSpectrumRemoveReader(void) { spectrumReaders--; }

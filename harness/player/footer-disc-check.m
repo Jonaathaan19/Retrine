@@ -71,7 +71,9 @@ void SGRShownTitleRestyle(void) {}
 BOOL SGRPlayerLyricsAvailable(void) { return sg_lyricsAvailable; }
 BOOL SGRPlayerLyricsOpen(void) { return sg_lyricsOpen; }
 BOOL SGRPlayerIsTransitioning(void) { return YES; }
-BOOL SGRPlayerQueueShown(void) { return NO; }
+static BOOL queuePage, queueSide, twoColumns;
+static SGRPlayerQueueStyleKind queueStyle;
+BOOL SGRPlayerQueueShown(void) { return queuePage || queueSide; }
 void SGRPlayerToggleLyrics(void) { sg_lyricsOpen = !sg_lyricsOpen; }
 UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) { return [UIMenu menuWithChildren:@[]]; }
 void SGRPlayerWatchLook(UIView *host) {}
@@ -96,10 +98,10 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
 void SGRPlayerStackWithoutVolume(UIView *player, BOOL without) {}
 CGFloat SGRPlayerLiveRowBottomIn(UIView *view) { return -CGFLOAT_MAX; }
 CGFloat SGRPlayerPlayingSlotY(UIView *player) { return CGRectGetMidY(player.bounds); }
-BOOL SGRPlayerTwoColumns(void) { return NO; }
-void SGRPlayerToggleQueueSide(void) {}
-SGRPlayerQueueStyleKind SGRPlayerQueueStyle(void) { return (SGRPlayerQueueStyleKind)0; }
-void SGRPlayerToggleQueuePage(void) {}
+BOOL SGRPlayerTwoColumns(void) { return twoColumns; }
+void SGRPlayerToggleQueueSide(void) { queueSide = !queueSide; }
+SGRPlayerQueueStyleKind SGRPlayerQueueStyle(void) { return queueStyle; }
+void SGRPlayerToggleQueuePage(void) { queuePage = !queuePage; }
 BOOL SGRPlayerVolumeOn(void) { return NO; }
 BOOL SGRPlayerPlaceVolume(UIView *stack, UIView *controls, UIView *row, CGFloat margin, BOOL rhythm) { return NO; }
 #ifndef SGR_PLAYER_ACCENT_CHECK
@@ -409,6 +411,24 @@ static void runChecks(UIWindow *window) {
     [window.rootViewController.view addSubview:root];
     UIView *host = [[UIView alloc] initWithFrame:root.bounds];
     [root addSubview:host];
+
+    SGRGlyphButton *queue = SGRPlayerQueueGlyphIn(host, YES);
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK([openedURI.absoluteString isEqual:@"spotify:now-playing:queue"]);
+    openedURI = nil;
+    queueStyle = SGRPlayerQueueStyleMusic;
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    SGRPlayerLyricsChanged();
+    HARNESS_CHECK(queuePage && (queue.accessibilityTraits & UIAccessibilityTraitSelected) && discOf(queue).alpha == 1);
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    SGRPlayerLyricsChanged();
+    HARNESS_CHECK(!queuePage && !(queue.accessibilityTraits & UIAccessibilityTraitSelected));
+    twoColumns = YES;
+    queueStyle = SGRPlayerQueueStyleSpotify;
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(queueSide && !openedURI);
+    queueSide = twoColumns = NO;
+    [queue removeFromSuperview];
 
     footerState = [SPTPlayerState new];
     SPTPlayerTrack *item = [SPTPlayerTrack new];

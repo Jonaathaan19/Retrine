@@ -81,6 +81,16 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
     return b;
 }
 void SGRPlayerLyricsChanged(void) {}
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host, BOOL djFooter) {
+    HARNESS_CHECK(djFooter);
+    SGRGlyphButton *button = (id)SGRFindByIdentifier(host, @"retrine.player.queue", NULL);
+    if (!button) {
+        button = [SGRGlyphButton buttonWithSymbol:@"list.bullet" pointSize:20 title:@"Queue"];
+        button.accessibilityIdentifier = @"retrine.player.queue";
+        [host addSubview:button];
+    }
+    return button;
+}
 UIView *SGRPlayerConnectGlyphIn(UIView *host, UIView *connect) {
     UIView *g = objc_getAssociatedObject(connect, &kConnectGlyphKey);
     if (!g && connect) {
@@ -322,7 +332,7 @@ static void verifyRelocated(DJScene s, BOOL rtl, NSString *label) {
     UIView *mark = findByClassName(s.container, @"SGRTitleMark");
     UIView *wave = SGRFindByIdentifier(s.footerVC.view, @"retrine.glyph.waveform", NULL);
     UIView *lyrics = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.lyrics", NULL);
-    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.queue", NULL);
+    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.player.queue", NULL);
     UIView *connectGlyph = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.connectGlyph", NULL);
 
     check(bridge != nil && !bridge.hidden && bridge.bounds.size.width == 44,
@@ -409,7 +419,7 @@ static void verifyRelocated(DJScene s, BOOL rtl, NSString *label) {
 static void verifyFourSlotFooter(DJScene s, BOOL rtl, CGPoint oldSlotWin, NSString *label) {
     UIView *bridge = findByClassName(s.row, @"SGRTitleDJBridge");
     UIView *lyrics = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.lyrics", NULL);
-    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.queue", NULL);
+    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.player.queue", NULL);
     UIView *connectGlyph = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.connectGlyph", NULL);
     CGFloat W = s.footerVC.view.bounds.size.width;
     CGFloat wantL = round(W * (rtl ? 0.8 : 0.2));

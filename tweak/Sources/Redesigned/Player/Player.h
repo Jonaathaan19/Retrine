@@ -289,6 +289,7 @@ void SGRPlayerLyricsChanged(void);
 // SGRPlayerLyricsChanged, which is the footer on screen: each layout of a footer asks again.
 @class SGRGlyphButton;
 SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host);
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host, BOOL djFooter);
 // An Endless_DJMusicImpl class of the AI DJ's player by its Swift name, under the mangled spelling or the
 // dotted one the trees print; nil when the app has neither.
 static inline Class SGRDJClass(NSString *name) {

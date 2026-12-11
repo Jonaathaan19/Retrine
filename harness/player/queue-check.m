@@ -10,6 +10,7 @@ void SGFixtureTag(UIImage *, NSString *);
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/DJQueue.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Redesigned/Player/PlayerMix.h"
 #import "Redesigned/Player/PlayerQueue.h"
@@ -28,6 +29,21 @@ static NSInteger shape = SGRBarArtworkShapeCircle;
 @end
 @implementation SPTPlayerState
 @end
+@interface SGDJPlayableSnapshot ()
+@property(nonatomic,copy,readwrite) NSArray<SPTPlayerTrack *> *tracks;
+@end
+@implementation SGDJPlayableSnapshot
+@end
+NSNotificationName const SGDJQueueDidChangeNotification = @"fixture.djQueue";
+static SGDJPlayableSnapshot *djSet, *selectedSet;
+static NSUInteger selectedIndex;
+static BOOL allowDJPick;
+SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void) { return djSet; }
+BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index) {
+    selectedSet = snapshot;
+    selectedIndex = index;
+    return allowDJPick && snapshot == djSet;
+}
 @implementation SGRGlyphView
 - (instancetype)initWithSymbol:(NSString *)symbol pointSize:(CGFloat)size weight:(UIImageSymbolWeight)weight {
     return [super initWithFrame:CGRectZero];
@@ -1505,6 +1521,26 @@ static void run(void) {
     [musicList playerStateDidReport:state];
     oldQueue(player.currentQueue);
     check(![musicList tableView:musicTable canMoveRowAtIndexPath:first], @"a regular queue fetched before DJ entry is not editable");
+    check(musicTable.numberOfSections == upcomingSection, @"an indeterminate DJ set has no raw upcoming section");
+    djSet = [SGDJPlayableSnapshot new];
+    QueueTrack *djFirst = song(@"dj1", @"Projected first"), *djSecond = song(@"dj2", @"Projected second");
+    [djFirst setValue:@{@"hidden":@"true"} forKey:@"metadata"];
+    djSet.tracks = @[djSecond, djFirst];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGDJQueueDidChangeNotification object:nil];
+    check([musicList trackAt:first] == djSecond && [musicList trackAt:second] == djFirst &&
+          ![musicList tableView:musicTable canEditRowAtIndexPath:second], @"DJ notification shows both duplicate URI occurrences in projection order without editing");
+    SGDJPlayableSnapshot *shownSet = djSet;
+    djSet = [SGDJPlayableSnapshot new];
+    djSet.tracks = @[djFirst, djSecond];
+    id playingBeforePick = player.currentQueue.track;
+    [musicList tableView:musicTable didSelectRowAtIndexPath:second];
+    check(selectedSet == shownSet && selectedIndex == 1 && player.currentQueue.track == playingBeforePick,
+          @"stale tap submits the displayed DJ occurrence and sends no native skip");
+    [NSNotificationCenter.defaultCenter postNotificationName:SGDJQueueDidChangeNotification object:nil];
+    allowDJPick = YES;
+    [musicList tableView:musicTable didSelectRowAtIndexPath:second];
+    check(selectedSet == djSet && selectedIndex == 1 && [musicList trackAt:second] == djSecond &&
+          player.currentQueue.track == playingBeforePick, @"reordered DJ occurrence is picked through its new snapshot only");
     player.delayFetch = NO;
     [state setValue:regularContext forKey:@"contextURI"];
     [musicList playerStateDidReport:state];

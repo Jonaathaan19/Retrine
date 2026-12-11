@@ -718,6 +718,7 @@ typedef NS_ENUM(NSUInteger, SGRQueueDragFinish) {
     id _snapshot;
     id _reportPlayer, _dragPlayer;
     BOOL _djOwned;
+    SGDJPlayableSnapshot *_displayedDJ;
     // A finger is moving a row: the list is not reloaded under it, and the queue Spotify reported meanwhile is shown once
     // it lets go.
     BOOL _reordering;
@@ -772,7 +773,7 @@ typedef NS_ENUM(NSUInteger, SGRQueueDragFinish) {
     NSInteger _carryPhase;
     // A song of History picked: the list glides back down to rest as the Music app's does at the tap,
     // the thumbnail, the title and the toggles coming
-    // down with it. _returning while it glides; what Spotify reports meanwhile is held (_heldShow, showTracks:'s three
+    // down with it. _returning while it glides; what Spotify reports meanwhile is held (_heldShow, showTracks:'s
     // arguments) and shown once it is at rest, so the rows are not reloaded under the move.
     BOOL _returning;
     NSArray *_heldShow;
@@ -866,6 +867,7 @@ typedef NS_ENUM(NSUInteger, SGRQueueDragFinish) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(showBlend) name:SGAutoMixTransitionDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(showBlend) name:SGAutoMixPlayerOptionsDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(djQueueChanged) name:SGDJQueueDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(refreshBadgeStyle) name:SGRExplicitBadgeDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(suspendQueue) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(syncVisibleQueue) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -1024,11 +1026,18 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
     return byURI;
 }
 
+- (void)djQueueChanged {
+    if ([self queueIsVisible] && djOwnsQueue(SGPlayerState())) [self takeState:SGPlayerState()];
+}
+
 - (void)showPlayerState:(SPTPlayerState *)state key:(NSArray *)key {
     BOOL keepHistory = _musicStyle && key && [historyKey(_current) isEqualToString:historyKey(state.track)];
     if (!keepHistory) _optimisticMove = NO;
     NSArray *past = keepHistory ? _past : statePast(state);
-    [self showTracks:_optimisticMove ? _tracks : SGPlayerUpcomingTracks(state, kMaxRows) past:past current:state.track];
+    BOOL dj = djOwnsQueue(state);
+    SGDJPlayableSnapshot *snapshot = dj ? SGDJQueuePlayableSnapshot() : nil;
+    NSArray *next = dj ? snapshot.tracks : (_optimisticMove ? _tracks : SGPlayerUpcomingTracks(state, kMaxRows));
+    [self showTracks:next past:past current:state.track dj:snapshot];
 }
 
 // The songs Spotify recorded after the carry's base: everything it has when there was none (its History began anew),
@@ -1130,7 +1139,7 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
 
 - (void)updateHistoryVisibility {
     if (!_heldShow && _showsHistory != SGFlag(SGRKeyPlayerQueueHistory, YES))
-        [self showTracks:_tracks past:_past current:_current];
+        [self showTracks:_tracks past:_past current:_current dj:_displayedDJ];
 }
 
 // Before the list changes: whether it rests, and when `current` is a song that was to come (a pick, a skip, the song
@@ -1220,9 +1229,9 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
     return nil;
 }
 
-- (void)showTracks:(NSArray *)next past:(NSArray *)past current:(SPTPlayerTrack *)current {
+- (void)showTracks:(NSArray *)next past:(NSArray *)past current:(SPTPlayerTrack *)current dj:(SGDJPlayableSnapshot *)snapshot {
     if (_reordering || _returning) {
-        _heldShow = @[next ?: NSNull.null, past ?: NSNull.null, current ?: NSNull.null];
+        _heldShow = @[next ?: NSNull.null, past ?: NSNull.null, current ?: NSNull.null, snapshot ?: NSNull.null];
         return;
     }
     BOOL atRest = NO;
@@ -1238,7 +1247,8 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
             oldOffset = self.tableView.contentOffset.y;
         }
     }
-    _tracks = queueTracks(next, kMaxRows, NO);
+    _displayedDJ = snapshot;
+    _tracks = snapshot ? snapshot.tracks : queueTracks(next, kMaxRows, NO);
     _past = past;
     NSArray *history = queueTracks(past, NSUIntegerMax, YES);
     // Carried on from a pick (see _carry): what the page showed, then what Spotify has recorded since the song picked
@@ -1805,7 +1815,7 @@ static const CGFloat kSnapDistance = 200;
     _heldShow = nil;
     if (!held) return;
     id (^value)(id) = ^id(id object) { return object == NSNull.null ? nil : object; };
-    [self showTracks:value(held[0]) past:value(held[1]) current:value(held[2])];
+    [self showTracks:value(held[0]) past:value(held[1]) current:value(held[2]) dj:value(held[3])];
 }
 
 - (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView {
@@ -2024,7 +2034,7 @@ static const CGFloat kSnapDistance = 200;
             self->_optimisticMove = NO;
         }
         [self noteHistory:queue.prevTracks current:queue.track];
-        [self showTracks:queue.nextTracks past:queue.prevTracks current:queue.track];
+        [self showTracks:queue.nextTracks past:queue.prevTracks current:queue.track dj:nil];
         [self takeState:SGPlayerState()];
     } on:dispatch_get_main_queue()];
 }
@@ -2517,7 +2527,7 @@ static const CGFloat kMusicHistoryGap = 25;
     _finishingDrop = YES;
     [self applyHeldTracks];
     [self takeState:SGPlayerState()];
-    if (!_signature) [self showTracks:_tracks past:_past current:_current];
+    if (!_signature) [self showTracks:_tracks past:_past current:_current dj:_displayedDJ];
     if (_badgeRefreshPending) [self refreshBadgeStyle];
     if (moved && before == _signature) {
         // showTracks replaces the signature when it reloads and places the reconciled rows.
@@ -2662,6 +2672,9 @@ static const CGFloat kMusicHistoryGap = 25;
         BOOL back = NO;
         SPTPlayerTrack *spotify = [self replayable:track back:&back];
         if (!spotify) return;
+        NSUInteger at = back ? NSNotFound : [_tracks indexOfObjectIdenticalTo:spotify];
+        BOOL djPick = !back && _displayedDJ;
+        if (djPick && !SGDJQueueSelectOccurrence(_displayedDJ, at)) return;
         [self carryHistoryTo:spotify replaying:track];
         [self returnToRest];
         if (back) {
@@ -2669,27 +2682,36 @@ static const CGFloat kMusicHistoryGap = 25;
         } else {
             // Kept by the page only, the song is among the songs to come (gone back there when Spotify rewound): played
             // as a pick of it, the songs before it left out of History.
-            NSUInteger at = [_tracks indexOfObjectIdenticalTo:spotify];
             if (at != NSNotFound && at > 0) [self hideFromHistory:[_tracks subarrayWithRange:NSMakeRange(0, at)]];
-            [SGPlayerInstance() skipToNextTrackWithOptions:nil track:spotify];
+            if (!djPick) [SGPlayerInstance() skipToNextTrackWithOptions:nil track:spotify];
         }
         return;
     }
     if (!group.upcoming) return;
-    id<SPTPlayer> player = SGPlayerInstance();
-    if (![player respondsToSelector:@selector(skipToNextTrackWithOptions:track:)]) return;
+    SGDJPlayableSnapshot *snapshot = _displayedDJ;
+    NSUInteger at = (NSUInteger)path.row;
+    for (NSInteger i = 0; i < path.section; ++i) {
+        SGRQueueGroup *before = [self groupAt:i];
+        if (before.upcoming) at += before.tracks.count;
+    }
+    id<SPTPlayer> player = nil;
+    if (snapshot) {
+        if (!SGDJQueueSelectOccurrence(snapshot, at)) return;
+    } else {
+        player = SGPlayerInstance();
+        if (![player respondsToSelector:@selector(skipToNextTrackWithOptions:track:)]) return;
+    }
     // The Music app plays the picked song next and drops the ones before it; Spotify keeps them as played, so History
     // leaves them out.
     if (_musicStyle) {
-        NSUInteger at = [_tracks indexOfObjectIdenticalTo:track];
-        if (at != NSNotFound && at > 0) [self hideFromHistory:[_tracks subarrayWithRange:NSMakeRange(0, at)]];
+        if (at > 0) [self hideFromHistory:[_tracks subarrayWithRange:NSMakeRange(0, at)]];
         [self carryHistoryTo:track replaying:nil];
         // Picked with History pulled down: the list glides back to rest at the tap, as for a song of History, and the
         // change is shown from there (the rows sliding up, the song picked rising) rather than the thumbnail and the
         // title jumping to the top.
         if (self.tableView.contentOffset.y < [self restOffset] - 1.5) [self returnToRest];
     }
-    [player skipToNextTrackWithOptions:nil track:track];
+    if (!snapshot) [player skipToNextTrackWithOptions:nil track:track];
     if (!self.embedded) [self close];
 }
 
@@ -2729,7 +2751,7 @@ static const CGFloat kMusicHistoryGap = 25;
     [self hideFromHistory:_history];
     // Before the song picked plays, the song still playing has not reached History yet: it is kept for when it does.
     if (_carry) _carry = _carryPhase == 0 ? queueTracks(_carryFrom ? @[_carryFrom] : @[], 1, YES) : @[];
-    if (!_heldShow) [self showTracks:_tracks past:@[] current:_current];
+    if (!_heldShow) [self showTracks:_tracks past:@[] current:_current dj:_displayedDJ];
 }
 
 @end

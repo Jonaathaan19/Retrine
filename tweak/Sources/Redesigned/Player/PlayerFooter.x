@@ -492,6 +492,29 @@ static void markQueueGlyphInk(BOOL animated, BOOL inkOnly) {
     markActive(queue, SGRPlayerFooterGlyph(queue, @"queue"), shown, animated, inkOnly);
 }
 
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host, BOOL djFooter) {
+    SGRGlyphButton *glyph = objc_getAssociatedObject(host, &kQueueGlyphKey);
+    if (!glyph) {
+        glyph = [SGRGlyphButton buttonWithSymbol:kQueueSymbol pointSize:kLyricsGlyphSize title:SGL(@"settings.player.ipad.queue", @"Queue")];
+        footerWeight(glyph);
+        glyph.accessibilityIdentifier = @"retrine.player.queue";
+        __weak SGRGlyphButton *weakGlyph = glyph;
+        glyph.onTap = ^{
+            if (SGRPlayerTwoColumns()) SGRPlayerToggleQueueSide();
+            else if (SGRPlayerQueueStyle() == SGRPlayerQueueStyleMusic) SGRPlayerToggleQueuePage();
+            else if (djFooter) SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
+            else SGRPlayerShowQueue(weakGlyph, NO);
+        };
+        footerPress(glyph);
+        objc_setAssociatedObject(host, &kQueueGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (glyph.superview != host) [host addSubview:glyph];
+    glyph.bounds = CGRectMake(0, 0, kFooterPlatter, kFooterPlatter);
+    sg_queueGlyph = glyph;
+    markQueueGlyph(NO);
+    return glyph;
+}
+
 static NSString *playingEpisode(void) {
     NSString *uri = SGURIString(SGPlayerState().track.URI), *prefix = @"spotify:episode:";
     return [uri hasPrefix:prefix] && uri.length > prefix.length ? [uri substringFromIndex:prefix.length] : nil;
@@ -2164,7 +2187,6 @@ void SGRPlayerLowerRow(UIView *row) {
 // column. In the one column it stands only in a row Spotify gives no queue button (a Free account's, 9.1.90), the
 // Music app's row having one always, and opens Playing Next (PlayerQueue.m); a row with Spotify's keeps Spotify's.
 static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) {
-    SGRGlyphButton *glyph = objc_getAssociatedObject(host, &kQueueGlyphKey);
     if (!sg_queueStoodIn) sg_queueStoodIn = [NSHashTable weakObjectsHashTable];
     BOOL columns = SGRPlayerTwoColumns();
     // The Music app's queue (SGRKeyPlayerQueueStyle) is the player's own page, which Spotify's button cannot open: the
@@ -2179,33 +2201,16 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
         [sg_queueStoodIn removeAllObjects];
     }
     if (!ours && spotifyQueue) {
+        SGRGlyphButton *glyph = objc_getAssociatedObject(host, &kQueueGlyphKey);
         [glyph removeFromSuperview];
         return;
     }
-    if (!glyph) {
-        glyph = [SGRGlyphButton buttonWithSymbol:kQueueSymbol pointSize:kLyricsGlyphSize title:SGL(@"settings.player.ipad.queue", @"Queue")];
-        footerWeight(glyph);
-        glyph.accessibilityIdentifier = @"retrine.player.queue";
-        __weak SGRGlyphButton *weakGlyph = glyph;
-        glyph.onTap = ^{
-            if (SGRPlayerTwoColumns()) SGRPlayerToggleQueueSide();
-            else if (SGRPlayerQueueStyle() == SGRPlayerQueueStyleMusic) SGRPlayerToggleQueuePage();
-            else SGRPlayerShowQueue(weakGlyph, NO);
-        };
-        footerPress(glyph);
-        objc_setAssociatedObject(host, &kQueueGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (glyph.superview != host) [host addSubview:glyph];
-    glyph.bounds = CGRectMake(0, 0, kFooterPlatter, kFooterPlatter);
+    SGRGlyphButton *glyph = SGRPlayerQueueGlyphIn(host, NO);
     glyph.center = center;
     if (ours && spotifyQueue) {
         SGRVanish(spotifyQueue);
         [sg_queueStoodIn addObject:spotifyQueue];
     }
-    sg_queueGlyph = glyph;
-    // Its press is the Music app's dimming (footerPress), no platter.
-    SGRPlayerFooterGlyph(glyph, @"queue");
-    markQueueGlyph(NO);
 }
 
 %hook _TtC20NowPlaying_ModesImpl18FooterElementsUnit
