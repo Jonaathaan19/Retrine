@@ -27,7 +27,9 @@ static id physicalEdit(id queue,NSArray *tracks) {
     return copy;
 }
 
+@class SGDJLedger;
 @interface SGDJProof : NSObject
+@property(nonatomic,weak) SGDJLedger *ledger;
 @property NSString *token, *uri, *seenUID, *targetKey;
 @property BOOL ambiguous;
 @property id submittedRevision, preObservationRevision;
@@ -44,8 +46,18 @@ static id physicalEdit(id queue,NSArray *tracks) {
 @implementation SGDJLedger
 @end
 static NSMapTable<id,SGDJLedger *> *sRetirements;
+static SGDJLedger *retirementLedger(id player) {
+    if (!sRetirements) sRetirements = [NSMapTable weakToStrongObjectsMapTable];
+    SGDJLedger *ledger = [sRetirements objectForKey:player];
+    if (!ledger) {
+        ledger = [SGDJLedger new]; ledger.requests = [NSMutableDictionary dictionary];
+        [sRetirements setObject:ledger forKey:player];
+    }
+    return ledger;
+}
 @interface SGDJPhysicalIngress : NSObject {
 @public _Atomic uint64_t sequence;
+    _Atomic NSUInteger pending;
 }
 @end
 @implementation SGDJPhysicalIngress
@@ -98,7 +110,14 @@ static SPTPlayerTrack *observeProof(SGDJProof *proof, SPTPlayerTrack *current, N
     return found;
 }
 
+static BOOL samePlayback(id a,id b);
+static BOOL ownsRetirements(id player,SGDJLedger *ledger) {
+    id publisher = SGPublishedPlayer();
+    return [sRetirements objectForKey:player] == ledger && SGPlayerPublishedSourceEpoch() &&
+        (player == publisher || !samePlayback(player,publisher));
+}
 static void retireOnFreshRead(id<SGDJPhysicalPlayer> player, SGDJLedger *ledger) {
+    if (!ownsRetirements(player,ledger)) return;
     for (SGDJProof *proof in ledger.requests.allValues)
         if (!proof.seenUID && CACurrentMediaTime() >= proof.expires) [ledger.requests removeObjectForKey:proof.token];
     if (ledger.fetching || !ledger.requests.count || ![player respondsToSelector:@selector(fetchQueue:on:)]) return;
@@ -109,6 +128,7 @@ static void retireOnFreshRead(id<SGDJPhysicalPlayer> player, SGDJLedger *ledger)
     ledger.fetching = YES;
     [player fetchQueue:^(id queue) {
         ledger.fetching = NO;
+        if (!ownsRetirements(player,ledger)) return;
         if (delivery != atomic_load(&clock->sequence)) { retireOnFreshRead(player,ledger); return; }
         id revision = revisionOf(queue);
         if (!revision || ![player respondsToSelector:@selector(setQueue:options:loggingParams:)]) return;
@@ -144,6 +164,7 @@ static void retireOnFreshRead(id<SGDJPhysicalPlayer> player, SGDJLedger *ledger)
         }
         if (left.count != next.count) {
             id edit = physicalEdit(queue,left);
+            if (!ownsRetirements(player,ledger)) return;
             if (delivery != atomic_load(&clock->sequence)) {
                 retireOnFreshRead(player,ledger); return;
             }
@@ -154,6 +175,23 @@ static void retireOnFreshRead(id<SGDJPhysicalPlayer> player, SGDJLedger *ledger)
     } on:dispatch_get_main_queue()];
 }
 
+static void adoptSiblingRetirements(id publisher) {
+    for (id old in sRetirements.keyEnumerator.allObjects) {
+        if (old == publisher || !samePlayback(old,publisher)) continue;
+        SGDJLedger *prior = [sRetirements objectForKey:old];
+        [sRetirements removeObjectForKey:old];
+        if (!prior.requests.count) continue;
+        SGDJLedger *ledger = retirementLedger(publisher);
+        for (SGDJProof *proof in prior.requests.allValues) {
+            ledger.requests[proof.token] = proof; proof.ledger = ledger;
+        }
+        [prior.requests removeAllObjects];
+        ledger.lastReadRevision = ledger.deliveryRevision = nil;
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (!ledger.lastReadRevision) retireOnFreshRead(publisher,ledger);
+        });
+    }
+}
 static void abandonIntent(BOOL failed);
 static void observeRetirements(id player, id queue) {
     SGDJLedger *ledger = [sRetirements objectForKey:player];
@@ -173,12 +211,8 @@ static void abandonIntent(BOOL failed) {
     if (!intent) return;
     SGDJLedger *ledger = nil;
     if (intent.proof && !intent.proof.ambiguous) {
-        if (!sRetirements) sRetirements = [NSMapTable weakToStrongObjectsMapTable];
-        ledger = [sRetirements objectForKey:intent.player];
-        if (!ledger) {
-            ledger = [SGDJLedger new]; ledger.requests = [NSMutableDictionary dictionary];
-            [sRetirements setObject:ledger forKey:intent.player];
-        }
+        ledger = retirementLedger(intent.player);
+        intent.proof.ledger = ledger;
         ledger.requests[intent.proof.token] = intent.proof;
         intent.proof.expires = CACurrentMediaTime()+kLandingSeconds;
     }
@@ -189,11 +223,12 @@ static void abandonIntent(BOOL failed) {
     if (ledger) {
         id player = intent.player;
         NSString *token = intent.proof.token;
+        SGDJProof *proof = intent.proof;
         dispatch_async(dispatch_get_main_queue(),^{
             if (ledger.requests[token] && !ledger.lastReadRevision) retireOnFreshRead(player,ledger);
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(kLandingSeconds*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            if (!ledger.requests[token].seenUID) [ledger.requests removeObjectForKey:token];
+            if (!proof.seenUID) [proof.ledger.requests removeObjectForKey:token];
         });
         ledger.lastReadRevision = ledger.deliveryRevision = nil;
     }
@@ -346,9 +381,4 @@ static NSArray *projectedRows(SPTPlayerState *state, NSArray *physical) {
     sInjected = [shown copy];
     sQueue = [hand arrayByAddingObjectsFromArray:shown];
     return sQueue;
-}
-static void refreshReaders(void) {
-    saveSession();
-    SGPlayerProjectionChanged();
-    redrawSources();
 }

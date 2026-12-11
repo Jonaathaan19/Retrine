@@ -10,6 +10,8 @@ static NSUInteger indexIn(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack *tra
 }
 
 static __weak id sessionPlayer;
+static os_unfair_lock sIngressLock = OS_UNFAIR_LOCK_INIT;
+static uint64_t sQueueDomain;
 static NSString *sessionContext;
 static _Atomic NSUInteger sQueueSessionGeneration;
 static NSUInteger sPickGeneration, sAvatarRequest;

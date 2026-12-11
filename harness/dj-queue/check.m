@@ -70,6 +70,8 @@ void SGPlayerEndDJMute(uint64_t token) { if (token == activeMute) activeMute = 0
 }
 @end
 @interface SPTEsperantoPlayer : NSObject
+@property id subscription;
+@property NSString *logicalPlaybackIdentifier;
 - (id)skipToPreviousTrackWithOptions:(id)o track:(id)t loggingParams:(id)p;
 - (id)pause:(id)options;
 - (id)skipToNextTrackWithOptions:(id)options track:(id)track loggingParams:(id)params;
@@ -119,8 +121,26 @@ void SGPlayerEndDJMute(uint64_t token) { if (token == activeMute) activeMute = 0
     if (self.storeAfterCallback) self.shown = state;
 }
 @end
+@interface DJPublishingHandle : DJSource
+@property(copy) dispatch_block_t onIdentity;
+@end
+@implementation DJPublishingHandle
+- (NSString *)logicalPlaybackIdentifier {
+    dispatch_block_t publish = self.onIdentity;
+    self.onIdentity = nil;
+    if (publish) publish();
+    return [super logicalPlaybackIdentifier];
+}
+@end
 static _TtC23NowPlaying_PlatformImpl28StatefulPlayerImplementation *platform;
 static DJSource *source;
+static DJSource *siblingHandle(void) {
+    if (!source.subscription) source.subscription = [NSObject new];
+    DJSource *sibling = [DJSource new];
+    sibling.subscription = source.subscription;
+    sibling.logicalPlaybackIdentifier = [source.logicalPlaybackIdentifier copy];
+    return sibling;
+}
 static SPTPlayerTrack *song(NSString *uid, NSString *uri) {
     SPTPlayerTrack *t = [SPTPlayerTrack new];
     [t setValue:uid forKey:@"UID"];
@@ -261,6 +281,7 @@ static void platformChecks(void) {
 @end
 static id<DJFixtureSource> dataSource;
 @interface DJReader : NSObject <SGQueueReader>
+@property(nonatomic,weak) id receivedPlayer;
 @property(copy) dispatch_block_t onRows;
 @property(copy) void (^onEnvelope)(DJQueueSnapshot *);
 @property(copy) void (^deferBuild)(dispatch_block_t);
@@ -271,6 +292,7 @@ static id<DJFixtureSource> dataSource;
 - (void)player:(id)p queueDidChange:(DJQueueSnapshot *)q {
     deliverQueue(self,p,q,YES,^(id receiver,id player,id shown) {
         DJReader *reader = receiver;
+        reader.receivedPlayer = player;
         if (reader.onEnvelope) reader.onEnvelope(shown);
         id destination = dataSource;
         dispatch_block_t build = ^{
@@ -527,9 +549,12 @@ static void segmentArrival(void) {
     [source.state setValue:anchor forKey:@"track"]; queue.track = anchor; send(source.state);
     HARNESS_CHECK(![rows() containsObject:@"b"]);
 }
-static void physicalMove(BOOL verifyStale) {
+static void physicalMove(NSString *scenario) {
+    BOOL verifyStale = [scenario hasSuffix:@"stale-verification"];
+    DJSource *siblingHandleForMove = [scenario hasSuffix:@"sibling"] ? siblingHandle() : nil;
     SPTPlayerTrack *a = song(@"qone",@"spotify:track:repeat"), *b = song(@"qtwo",@"spotify:track:repeat");
     queue.nextTracks = @[a,b]; enter();
+    if (siblingHandleForMove) [reader player:siblingHandleForMove queueDidChange:queue];
     if (verifyStale) {
         source.state.queueRevision = queue.revision;
         [source.state setValue:[queue.nextTracks arrayByAddingObjectsFromArray:source.state.future] forKey:@"future"];
@@ -551,6 +576,11 @@ static void physicalMove(BOOL verifyStale) {
     DJQueueSnapshot *written = source.physicalQueue;
     HARNESS_CHECK(source.writes == 1 && [written.revision isEqual:@"r2"] &&
                   ([[written.nextTracks valueForKey:@"UID"] isEqual:@[@"qtwo",@"qone",@"qadded",@"c"]]));
+    if (siblingHandleForMove) {
+        drain();
+        HARNESS_CHECK(reader.receivedPlayer == siblingHandleForMove && !siblingHandleForMove.reads && !siblingHandleForMove.writes &&
+            ([[reader.rows valueForKey:@"UID"] isEqual:@[@"qtwo",@"qone",@"qadded",@"a",@"b",@"c"]]));
+    }
     if (!verifyStale) return;
     __block void (^verification)(id);
     source.fetch = ^(void (^cb)(id)){ verification = cb; };
@@ -979,7 +1009,7 @@ static void retryPreparation(BOOL pause) {
         puts("PASS probe: externally retired observed copy permits explicit retry");
     }
 }
-static void retirement(BOOL overtake) {
+static void retirement(BOOL overtake,BOOL siblings) {
     enter(); sWrapper = source;
     SPTPlayerTrack *target = song(@"absent",@"spotify:track:t");
     HARNESS_CHECK(advanceTo(target,NO));
@@ -995,19 +1025,30 @@ static void retirement(BOOL overtake) {
     }
     __block void (^reply)(id);
     source.fetch = ^(void (^cb)(id)){ reply = [cb copy]; };
-    queue.revision = @"late"; queue.nextTracks = @[copy]; (void)rows();
+    DJSource *one = siblings ? siblingHandle() : source, *two = siblings ? siblingHandle() : source;
+    DJReader *other = [DJReader new];
+    if (siblings) {
+        [reader player:one queueDidChange:queue];
+        [reader player:one queueDidChange:queue];
+    }
+    queue.revision = @"late"; queue.nextTracks = @[copy]; [reader player:one queueDidChange:queue];
+    HARNESS_CHECK(reply);
     DJQueueSnapshot *stale = [queue copy];
     SPTPlayerTrack *manual = song(@"qadded",@"spotify:track:t");
     queue.revision = @"concurrent"; queue.nextTracks = @[manual,copy];
     dispatch_semaphore_t entered = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        [reader player:source queueDidChange:queue]; dispatch_semaphore_signal(entered);
+        [other player:two queueDidChange:queue]; dispatch_semaphore_signal(entered);
     });
     HARNESS_CHECK(!dispatch_semaphore_wait(entered,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC)));
     source.fetch = nil; reply(stale);
     HARNESS_CHECK(source.writes == 1 && [[source.physicalQueue nextTracks] isEqual:@[manual]] &&
         [[source.physicalQueue revision] isEqual:@"concurrent"]);
     drain();
+    HARNESS_CHECK(reader.receivedPlayer == one && other.receivedPlayer == two &&
+        ([[other.rows valueForKey:@"UID"] isEqual:@[@"qadded",@"qours",@"a",@"b",@"c"]]) &&
+        [reader.rows isEqual:other.rows]);
+    if (siblings) HARNESS_CHECK(!one.reads && !two.reads && !one.writes && !two.writes);
 }
 static void laterProofDuringFetch(void) {
     send(snapshot(@"spotify:album:ordinary"));
@@ -1031,6 +1072,27 @@ static void laterProofDuringFetch(void) {
     queue = source.physicalQueue; queue.revision = @"retired-P1"; reportCurrent(source.state.track,@[]); (void)rows();
     HARNESS_CHECK(advanceTo(p1,NO) && source.adds == 3);
     puts("PASS probe: pre-P1 fetch cannot retire P1; its later physical revision cleans up the marked copy");
+}
+static void retirementPublisherSwitch(void) {
+    enter(); sWrapper = source;
+    HARNESS_CHECK(advanceTo(song(@"absent",@"spotify:track:t"),NO));
+    SPTPlayerTrack *marked = [source.requested copy]; [marked setValue:@"qours" forKey:@"UID"];
+    expireIntent(sIntent,sIntent.deadline);
+    __block void (^held)(id);
+    source.fetch = ^(void (^reply)(id)){ held = reply; };
+    queue.nextTracks = @[marked]; queue.revision = @"marked";
+    [reader player:source queueDidChange:queue]; HARNESS_CHECK(held);
+    [reader player:[DJSource new] queueDidChange:queue];
+
+    DJSource *publisher = siblingHandle(); publisher.state = [source.state copy];
+    [platform player:publisher stateDidChange:publisher.state];
+    SPTPlayerTrack *manual = song(@"qadded",@"spotify:track:t");
+    DJQueueSnapshot *current = [queue copy]; current.revision = @"addition"; current.nextTracks = @[manual,marked];
+    publisher.physicalQueue = current;
+    [reader player:publisher queueDidChange:current];
+    held(queue); drain();
+    HARNESS_CHECK(!source.writes && publisher.writes == 1 && [[publisher.physicalQueue nextTracks] isEqual:@[manual]] &&
+        [[publisher.physicalQueue revision] isEqual:@"addition"]);
 }
 static void disjointIDs(BOOL prefetch) {
     enter(); HARNESS_CHECK(arrangeByDrag(reader.rows,2,0)); (void)rows();
@@ -1401,6 +1463,121 @@ static void cardGesture(void) {
     pan.phase = UIGestureRecognizerStateEnded; [vc onSwipePanGestureWithGesture:pan];
     [vc tableView:table didSelectRowAtIndexPath:row(1)];
     HARNESS_CHECK(!source.adds && !source.writes && !dataSource.nativeMoves && source.jumps == 1 && source.jumpTarget == voice);
+}
+static void siblingReaders(void) {
+    enter();
+    DJSource *sibling = siblingHandle(), *foreign = [DJSource new];
+    DJReader *related = [DJReader new], *isolated = [DJReader new];
+    NSArray *projected = @[@"a",@"b",@"c"];
+    for (NSUInteger i=0;i<3;i++) {
+        foreign.subscription = i == 0 ? nil : i == 1 ? [NSObject new] : source.subscription;
+        foreign.logicalPlaybackIdentifier = i == 2 ? @"different" : nil;
+        [isolated player:foreign queueDidChange:queue];
+        [related player:sibling queueDidChange:queue];
+        HARNESS_CHECK([isolated.rows isEqual:@[]] && isolated.receivedPlayer == foreign &&
+            related.receivedPlayer == sibling && [[related.rows valueForKey:@"UID"] isEqual:projected] &&
+            reader.receivedPlayer == source && [[reader.rows valueForKey:@"UID"] isEqual:projected]);
+    }
+    source.logicalPlaybackIdentifier = [@"play" mutableCopy];
+    sibling.logicalPlaybackIdentifier = [source.logicalPlaybackIdentifier copy];
+    DJReader *forwarded = [DJReader new];
+    reader.onEnvelope = ^(DJQueueSnapshot *envelope){ [forwarded player:sibling queueDidChange:[envelope copy]]; };
+    (void)rows();
+    HARNESS_CHECK(forwarded.receivedPlayer == sibling && [[forwarded.rows valueForKey:@"UID"] isEqual:projected]);
+    SGDJPlayableSnapshot *old = SGDJQueuePlayableSnapshot();
+    sibling.state = [source.state copy]; [platform player:sibling stateDidChange:sibling.state];
+    HARNESS_CHECK(old && !SGDJQueueSelectOccurrence(old,0) && !source.jumps && !sibling.jumps);
+}
+static void pendingPublisherSwitch(void) {
+    send(snapshot(SGDJContextURI));
+    queue.track = source.state.track; queue.revision = @"same";
+    queue.nextTracks = @[song(@"qold",@"spotify:track:old")];
+    onWorker(^{ [reader player:source queueDidChange:queue]; });
+    DJSource *publisher = siblingHandle();
+    publisher.state = [source.state copy]; publisher.state.queueRevision = queue.revision;
+    DJQueueSnapshot *fresh = [queue copy]; fresh.nextTracks = @[song(@"qnew",@"spotify:track:new")];
+    publisher.physicalQueue = fresh;
+    [platform player:publisher stateDidChange:publisher.state];
+    HARNESS_CHECK(!reader.rows);
+    drain();
+    HARNESS_CHECK(([[reader.rows valueForKey:@"UID"] isEqual:@[@"qnew",@"a",@"b",@"c"]]) &&
+        reader.receivedPlayer == source && publisher.reads == 1 && !source.reads);
+}
+static void identityPublisherSwitch(void) {
+    send(snapshot(SGDJContextURI));
+    DJPublishingHandle *publisher = [DJPublishingHandle new];
+    source.subscription = [NSObject new]; publisher.subscription = source.subscription;
+    publisher.state = [source.state copy];
+    SPTPlayerTrack *next = song(@"new",@"spotify:track:new"); [publisher.state setValue:@[next] forKey:@"future"];
+    __weak DJPublishingHandle *weak = publisher;
+    publisher.onIdentity = ^{ DJPublishingHandle *live = weak; [platform player:live stateDidChange:live.state]; };
+    queue.track = publisher.state.track;
+    [reader player:publisher queueDidChange:queue];
+    HARNESS_CHECK(([[reader.rows valueForKey:@"UID"] isEqual:@[@"new"]]) && reader.receivedPlayer == publisher &&
+        SGDJQueueSelectOccurrence(SGDJQueuePlayableSnapshot(),0) && publisher.jumpTarget == next && !source.jumps);
+}
+static void pendingSelection(BOOL prefix) {
+    SPTPlayerTrack *hand = song(@"q1",@"spotify:track:manual");
+    if (prefix) {
+        SPTPlayerState *state = snapshot(SGDJContextURI);
+        [state setValue:[@[hand] arrayByAddingObjectsFromArray:state.future] forKey:@"future"]; send(state);
+        queue.track = state.track;
+    } else enter();
+    SGDJPlayableSnapshot *shown = SGDJQueuePlayableSnapshot();
+    HARNESS_CHECK([shown.tracks.firstObject.UID isEqual:prefix ? @"q1" : @"a"]);
+    DJSource *sibling = siblingHandle();
+    queue.nextTracks = prefix ? @[] : @[hand];
+    onWorker(^{ [reader player:sibling queueDidChange:queue]; });
+    HARNESS_CHECK(!SGDJQueueSelectOccurrence(shown,0) && !source.jumps && !source.adds);
+    drain();
+    HARNESS_CHECK([SGDJQueuePlayableSnapshot().tracks.firstObject.UID isEqual:prefix ? @"a" : @"q1"]);
+}
+static void playableSnapshot(void) {
+    HARNESS_CHECK(!SGDJQueuePlayableSnapshot());
+    __block NSUInteger changes = 0;
+    __block SGDJPlayableSnapshot *shown;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGDJQueueDidChangeNotification object:nil
+        queue:nil usingBlock:^(NSNotification *note){
+            HARNESS_CHECK(NSThread.isMainThread);
+            shown = SGDJQueuePlayableSnapshot(); changes++;
+        }];
+    SPTPlayerState *state = snapshot(SGDJContextURI);
+    SPTPlayerTrack *a = state.future[0], *episode = song(@"ep",@"spotify:episode:episode");
+    SPTPlayerTrack *hand = song(@"q1",@"spotify:track:hand"), *voice = song(a.UID,@"spotify:media:intro");
+    SPTPlayerTrack *delimiter = song(@"end",@"spotify:delimiter"), *b = state.future[1];
+    NSArray *future = @[voice,a,episode,b,delimiter,state.future[2]];
+    sNamed = [@{SGURIString(a.URI):@{@"title":@"before"}} mutableCopy];
+    [state setValue:[@[hand] arrayByAddingObjectsFromArray:future] forKey:@"future"];
+    send(state); drain();
+    HARNESS_CHECK(changes == 1 && ([[shown.tracks valueForKey:@"UID"] isEqual:@[@"q1",@"a",@"ep",@"b"]]) &&
+        SGDJQueueSelectOccurrence(shown,0) && source.jumpTarget == hand && !SGDJQueueSelectOccurrence(shown,2));
+    id vc = [_TtC14Queue_ViewImpl19QueueViewController new]; [vc setView:[UITableView new]];
+    [vc viewDidAppear:NO]; [vc viewDidLayoutSubviews]; [vc viewDidDisappear:NO]; drain();
+    HARNESS_CHECK(changes == 1 && shown == SGDJQueuePlayableSnapshot() &&
+        SGDJQueueSelectOccurrence(shown,0) && source.jumpTarget == hand);
+    SGDJPlayableSnapshot *before = shown;
+    sNamed[SGURIString(a.URI)] = @{@"title":@"after"};
+    HARNESS_CHECK(arrangeByDrag(sQueue,4,3)); refreshReaders(); drain();
+    HARNESS_CHECK(changes == 2 && ([[shown.tracks valueForKey:@"UID"] isEqual:@[@"q1",@"a",@"b",@"ep"]]) &&
+        [shown.tracks[1].metadata[@"title"] isEqual:@"after"] && [before.tracks[1].metadata[@"title"] isEqual:@"before"] &&
+        !SGDJQueueSelectOccurrence(before,0));
+    [state setValue:future forKey:@"future"]; send(state); drain();
+    HARNESS_CHECK(changes == 3 && SGDJQueueSelectOccurrence(shown,2) && source.jumpTarget == episode &&
+        !SGDJQueueSelectOccurrence(shown,shown.tracks.count));
+    before = shown;
+    SPTPlayerTrack *nextSet = song(@"new",@"spotify:track:new");
+    [nextSet setValue:@{@"page_instance_id":@"page2"} forKey:@"metadata"];
+    reportCurrent(nextSet,future); drain();
+    HARNESS_CHECK(changes == 4 && shown && !SGDJQueueSelectOccurrence(before,0));
+    queue.nextTracks = @[hand]; queue.revision = @"r1";
+    [reader player:siblingHandle() queueDidChange:queue]; drain();
+    HARNESS_CHECK(changes == 5 && ([[shown.tracks valueForKey:@"UID"] isEqual:@[@"q1",@"a",@"ep",@"b"]]) &&
+        ([[reader.rows valueForKey:@"UID"] isEqual:@[@"q1",@"a-card",@"a",@"ep",@"b"]]));
+    SPTPlayerTrack *unknown = song(@"unknown",@"spotify:track:unknown"); [unknown setValue:@{} forKey:@"metadata"];
+    reportCurrent(unknown,future); drain(); HARNESS_CHECK(changes == 6 && !shown);
+    reportCurrent(nextSet,future); drain(); HARNESS_CHECK(changes == 7 && shown);
+    send(snapshot(@"spotify:album:ordinary")); drain(); HARNESS_CHECK(changes == 8 && !shown);
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
 }
 static void renderedMetadata(void) {
     enter();
@@ -2061,7 +2238,7 @@ static void rebindDuringRecovery(void) {
     [other player:source queueDidChange:queue];
     HARNESS_CHECK(advanceTo(song(@"pending",@"spotify:track:pending"),NO));
     expireIntent(sIntent,sIntent.deadline); drain();
-    DJReader *departing = firstReader(source,NULL), *survivor = departing == reader ? other : reader;
+    DJReader *departing = firstBinding(source).reader, *survivor = departing == reader ? other : reader;
     __block void (^recovery)(id);
     source.fetch = ^(void (^cb)(id)){ recovery = cb; };
     SPTPlayerState *next = [source.state copy]; next.queueRevision = @"recovered";
@@ -2261,6 +2438,12 @@ int main(int argc, char **argv) {
         else if ([scenario hasPrefix:@"previous-relaunch-"]) previousRelaunch([scenario hasSuffix:@"restore"]);
         else if ([scenario hasPrefix:@"previous-protected-"]) previousProtected(scenario);
         else if ([scenario isEqual:@"rendered-metadata"]) renderedMetadata();
+        else if ([scenario isEqual:@"sibling-readers"]) siblingReaders();
+        else if ([scenario isEqual:@"pending-publisher-switch"]) pendingPublisherSwitch();
+        else if ([scenario isEqual:@"identity-publisher-switch"]) identityPublisherSwitch();
+        else if ([scenario isEqual:@"retirement-publisher-switch"]) retirementPublisherSwitch();
+        else if ([scenario hasPrefix:@"pending-selection-"]) pendingSelection([scenario hasSuffix:@"prefix"]);
+        else if ([scenario isEqual:@"playable-snapshot"]) playableSnapshot();
         else if ([scenario hasPrefix:@"stale-delivery-"]) staleDelivery(scenario);
         else if ([scenario hasPrefix:@"stale-readers-"]) staleReaders(scenario);
         else if ([scenario hasPrefix:@"admitted-winner-"]) admittedWinner([scenario hasSuffix:@"two-valid"]);
@@ -2286,7 +2469,7 @@ int main(int argc, char **argv) {
         else if ([scenario hasPrefix:@"crossing-"]) crossing([scenario hasSuffix:@"reentry"]);
         else if ([scenario hasPrefix:@"retry-"]) retryPreparation([scenario hasSuffix:@"pause"]);
         else if ([scenario hasPrefix:@"retire-"]) {
-            retirement([scenario hasSuffix:@"overtake"]);
+            retirement([scenario hasSuffix:@"overtake"],[scenario containsString:@"sibling"]);
             if ([scenario hasSuffix:@"expiry"]) laterProofDuringFetch();
         }
         else if ([scenario hasPrefix:@"disjoint"]) disjointIDs([scenario hasSuffix:@"prefetch"]);
@@ -2306,7 +2489,7 @@ int main(int argc, char **argv) {
         else if ([scenario isEqual:@"baseline"]) baselineChecks();
         else if ([scenario isEqual:@"report-snapshots"]) reportSnapshots();
         else if ([scenario isEqual:@"landing"]) segmentArrival();
-        else if ([scenario hasPrefix:@"physical-move"]) physicalMove([scenario hasSuffix:@"stale-verification"]);
+        else if ([scenario hasPrefix:@"physical-move"]) physicalMove(scenario);
         else if ([scenario hasPrefix:@"replacements"]) replacements([scenario containsString:@"reverse"],[scenario containsString:@"leave"]);
         else if ([scenario hasPrefix:@"receipt"]) receiptChecks([scenario hasSuffix:@"async"]);
         else if ([scenario hasPrefix:@"edits"]) { reader.async = [scenario hasSuffix:@"async"]; editChecks(); }

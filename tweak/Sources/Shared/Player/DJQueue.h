@@ -22,3 +22,12 @@ static inline BOOL SGIsDJSession(SPTPlayerState *state) {
 NSUInteger SGDJSessionGeneration(void);
 NSUInteger SGDJQueueBeginPick(void);
 void SGDJQueueFinishPick(NSUInteger attempt);
+
+// Main thread. Tracks are display copies in playable order; nil snapshot means
+// no current, determinate DJ set. Select by index in the snapshot actually shown.
+@interface SGDJPlayableSnapshot : NSObject
+@property(nonatomic,copy,readonly) NSArray<SPTPlayerTrack *> *tracks;
+@end
+SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void);
+BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index);
+FOUNDATION_EXPORT NSNotificationName const SGDJQueueDidChangeNotification;

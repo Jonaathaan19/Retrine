@@ -26,6 +26,8 @@ static BOOL validSource(SGDJSourceReceipt *source);
 static BOOL validRender(SGDJRenderReceipt *receipt);
 static SGDJRenderReceipt *envelopeReceipt(id envelope);
 static NSArray *acceptedPhysical(SPTPlayerState *state);
+static uint64_t sProjectedPublication;
+static void publishPlayable(void);
 static BOOL needsQueueRecovery(void);
 static void redrawInvalidEnvelope(void) {
     if (sDJActive && validSource(sSource) &&
@@ -178,15 +180,18 @@ static SPTPlayerState *djLens(id source, SPTPlayerState *raw) {
     return copy;
 }
 static void leaveDJ(void) {
+    os_unfair_lock_lock(&sIngressLock);
     sDJActive = NO;
-    cancelDJTransition(); clearSetRows(); clearSavedSession();
     ++sQueueSessionGeneration;
+    os_unfair_lock_unlock(&sIngressLock);
+    cancelDJTransition(); clearSetRows(); clearSavedSession();
     hideNextDJSet(sQueuePageView);
     for (UIView *view in sAvatarViews.allObjects) [view removeFromSuperview];
     [sAvatarViews removeAllObjects]; sCardAvatar = nil; sCardTitle = sCardAvatarURL = nil;
     [sNamed removeAllObjects]; [sArtists removeAllObjects]; [sNameAsked removeAllObjects]; [sNameFailed removeAllObjects];
     sWrapper = nil; sSetDeterminate = NO; sessionPlayer = nil; sessionContext = nil;
     sAcceptedRevision = nil; sAcceptedTrack = nil;
+    publishPlayable();
 }
 @interface SGDJHistory : NSObject <SGPlayerStateObserver>
 @end
@@ -197,10 +202,18 @@ static void leaveDJ(void) {
     uint64_t publication = SGPlayerPublicationSerial();
     NSString *context = source && isDJSession(state) ? SGURIString(state.contextURI) : nil;
     if (sDJActive && (source != sessionPlayer || ![sessionContext isEqual:context])) leaveDJ();
+    if (!sDJActive && source) adoptSiblingRetirements(source);
     if (!context) return;
+    BOOL entering = !sDJActive;
+    os_unfair_lock_lock(&sIngressLock);
+    sQueueDomain = SGPlayerPublishedSourceEpoch();
     if (!sDJActive) {
-        sessionPlayer = source; sessionContext = context; sDJActive = YES;
-        ++sQueueSessionGeneration; ++sSetEpoch; sSetPage = sSetInteraction = nil;
+        sessionPlayer = source; sDJActive = YES; ++sQueueSessionGeneration;
+    }
+    os_unfair_lock_unlock(&sIngressLock);
+    if (entering) {
+        sessionContext = context;
+        ++sSetEpoch; sSetPage = sSetInteraction = nil;
         sKnownOccurrences = [NSMutableSet set]; sFailedPreparations = [NSMutableDictionary dictionary];
         sRetryableTokens = [NSMutableSet set]; sPreparationDisabled = NO; sWasPaused = state.isPaused;
         sPlayed = [NSMutableArray array]; restoreSession(state); drawNewSegmentButtonSoon(sQueuePageView);
@@ -272,6 +285,8 @@ static void leaveDJ(void) {
         if (setChanged || changed) redrawInvalidEnvelope();
         return;
     }
+    sProjectedPublication = publication;
+    publishPlayable();
     if (setChanged) SGPlayerProjectionChanged();
     NSString *revision = reportRevision(state);
     BOOL identityChanged = !equalField(sAcceptedRevision,revision) || !sameTrack(sAcceptedTrack,state.track);
