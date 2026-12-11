@@ -17,7 +17,9 @@ python3 - "$device" <<'PY'
 import subprocess, sys
 for args in (["create"], ["layout-open"], *(
     ["-harness.below26", "YES", "-spotifyglass.redesign.untested", "YES", scenario]
-    for scenario in ("legacy-create", "legacy-create-deferred", "legacy-create-replace", "legacy-replace", "cover-repeat")
+    for scenario in ("legacy-create", "legacy-create-deferred", "legacy-create-replace", "legacy-create-naming",
+                     "legacy-create-direct-naming", "legacy-create-direct-wrapped-naming", "legacy-create-direct-hold",
+                     "legacy-create-direct-interrupt", "legacy-create-self-dismiss", "legacy-replace", "cover-repeat")
 )):
     try:
         result = subprocess.run(["xcrun", "simctl", "launch", "--console", sys.argv[1],

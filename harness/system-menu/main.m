@@ -15,6 +15,9 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "Redesigned/ContextMenu/ContextMenu.h"
+#import "Redesigned/ContextMenu/SGRDropdownController.h"
+#import "Core/SGGlass.h"
+#import "../tabbar/touch.h"
 #import "Redesigned/ContextMenu/SGRContextMenuRows.h"
 #import "Redesigned/Album/Album.h"
 #import "Core/SGViewTree.h"
@@ -43,9 +46,6 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
     }
     return nil;
 }
-// touch.m: a finger's touches, through UIKit's own recognizers.
-extern void SGHarnessTap(UIWindow *window, CGPoint point);
-
 // The real request owner, for supersession without replaying UIKit's still-dismissing menu animation.
 // Other delayed scenarios exercise creation and release entirely through the real pull-down menu.
 @interface SGRMenuSession : NSObject
@@ -502,8 +502,11 @@ __attribute__((objc_runtime_name("NavigationUI_SheetImpl.ContainerViewController
 // and a 13pt line under it, in Korean; one has a promotional badge set smaller above its title. A pick dismisses
 // the sheet, as Spotify's does before its next screen.
 static NSString *sg_created;
-static NSUInteger sg_creates;
+static NSUInteger sg_creates, sg_createRequests;
 static __weak UITextField *sg_nameField;
+
+@interface SGHarnessDimmingView : UIView @end
+@implementation SGHarnessDimmingView @end
 
 @interface SGHarnessCreateRow : UIControl
 @property (nonatomic, copy) NSString *title;
@@ -528,7 +531,8 @@ static __weak UITextField *sg_nameField;
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.darkGrayColor;
-    NSArray<NSArray<NSString *> *> *rows = @[@[@"music.note.list", @"플레이리스트", @"곡이나 에피소드로 플레이리스트 만들기", @""],
+    NSString *title = is(@"legacy-create-direct-wrapped-naming") && sg_createRequests == 2 ? @"새 플레이리스트" : @"플레이리스트";
+    NSArray<NSArray<NSString *> *> *rows = @[@[@"music.note.list", title, @"곡이나 에피소드로 플레이리스트 만들기", @""],
                                              @[@"person.2", @"블렌드", @"친구들의 취향을 하나의 플레이리스트로", @"새 기능"]];
     CGFloat y = 40;
     for (NSArray<NSString *> *spec in rows) {
@@ -564,7 +568,7 @@ static __weak UITextField *sg_nameField;
     sg_creates++;
     sg_created = row.title;
     NSLog(@"[harness] Spotify's Create row %@ ran", row.title);
-    if ([scenario() hasPrefix:@"create-naming"]) {
+    if ([scenario() hasPrefix:@"create-naming"] || [scenario() hasSuffix:@"-naming"]) {
         UIViewController *naming = is(@"create-naming") && sg_creates == 2 ? [SGHarnessLateNamingSheet new] : [UIViewController new];
         naming.modalPresentationStyle = UIModalPresentationPageSheet;
         naming.view.backgroundColor = UIColor.systemBackgroundColor;
@@ -885,8 +889,16 @@ static void pick(NSString *title) {
 // What the Library header's + does: Spotify's Create sheet in a navigation controller, presented animated; in
 // `create-wrapped`, an empty wrapper presented first and the sheet put in once it is up.
 - (void)presentCreateSheet {
+    sg_createRequests++;
+    if (sg_createRequests == 2 && [scenario() hasPrefix:@"legacy-create-direct"])
+        check(dropdownRow(self.view.window, @"플레이리스트") != nil, @"cached Create rows displayed before the second sheet");
+    if (is(@"legacy-create-direct-interrupt") && sg_createRequests == 2) {
+        UIViewController *other = [UIViewController new];
+        [self presentViewController:other animated:NO completion:nil];
+        return;
+    }
     UIViewController *create = [_TtC30PlaylistCreation_SheetPageImpl35BICreatePlaylistSheetViewController new];
-    if (is(@"create-wrapped") || is(@"create-naming-wrapped")) {
+    if (is(@"create-wrapped") || is(@"create-naming-wrapped") || is(@"legacy-create-direct-wrapped-naming")) {
         SGHarnessLateWrapper *wrapper = [SGHarnessLateWrapper new];
         self.createSheet = wrapper;
         [self presentViewController:wrapper animated:YES completion:^{
@@ -898,6 +910,13 @@ static void pick(NSString *title) {
         return;
     }
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:create];
+    if (is(@"legacy-create-self-dismiss")) {
+        SGHarnessWrapper *wrapper = [SGHarnessWrapper new];
+        wrapper.inner = navigation;
+        self.createSheet = wrapper;
+        [self presentViewController:wrapper animated:YES completion:nil];
+        return;
+    }
     self.createSheet = navigation;
     [self presentViewController:navigation animated:YES completion:nil];
 }
@@ -1386,11 +1405,81 @@ static BOOL noIcons(UIMenuElement *item) {
         plus.accessibilityLabel = @"만들기";
         [plus addTarget:self action:@selector(presentCreateSheet) forControlEvents:UIControlEventTouchUpInside];
         SGRSystemMenuWatchCreate(plus);
-        [self touch:plus];
+        if ([run hasPrefix:@"legacy-create-direct"]) SGRWatchLegacyLibraryCreateDropdown(plus);
+        SGHarnessDimmingView *dimmer = nil;
+        CALayer *original = nil;
+        if (is(@"legacy-create-self-dismiss")) {
+            SGInstallGlassChoices((SGGlassChoices){.legacy = YES});
+            check(SGUseLegacyGlass(), @"legacy policy installed after the menu constructor");
+            dimmer = [SGHarnessDimmingView new];
+            original = [CALayer layer];
+            dimmer.layer.mask = original;
+            [self.view.window addSubview:dimmer];
+        }
+        if (is(@"legacy-create-direct-hold")) {
+            CGPoint point = [plus convertPoint:CGPointMake(24, 24) toView:nil];
+            SGHarnessHold(self.view.window, point, 1);
+        } else [self touch:plus];
         if ([run hasPrefix:@"legacy-create"]) {
             waitFor(^BOOL { return dropdownRow(self.view.window, @"블렌드") != nil; }, 3, ^{
                 UIButton *pick = dropdownRow(self.view.window, @"블렌드");
                 check(pick.enabled && [sg_groupOpened isDescendantOfView:plus] && !self.createShown, @"Create rows opened from Library +");
+                if (is(@"legacy-create-self-dismiss")) {
+                    UIViewController *sheet = self.createSheet;
+                    check(dimmer.layer.mask != original, @"hidden sheet suppresses the presenter dimmer");
+                    [sheet dismissViewControllerAnimated:NO completion:^{
+                        check(sheet.viewIfLoaded.window == nil && dimmer.layer.mask == original, @"self-dismissal restored the original mask");
+                        finish();
+                    }];
+                    return;
+                }
+                if (is(@"legacy-create-direct-hold")) {
+                    UIButton *front = (id)sg_groupOpened;
+                    check(!front.menu, @"direct rows do not install a second UIKit long-press menu");
+                    after(1, ^{
+                        check(sg_createRequests == 1 && !openMenu() && pick.window && SGRDropdownSource(self.view.window) == front,
+                              @"holding Library + retains a single dropdown and a single Create request");
+                        finish();
+                    });
+                    return;
+                }
+                void (^namePlaylist)(NSString *) = ^(NSString *title) {
+                    [dropdownRow(self.view.window, title) sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    waitFor(^BOOL { return sg_nameField.isFirstResponder; }, 3, ^{
+                        after(1.5, ^{
+                            [sg_nameField insertText:@"Mix"];
+                            check(sg_creates == 1 && sg_nameField.window == self.view.window && sg_nameField.isFirstResponder &&
+                                  [sg_nameField.text isEqual:@"Mix"], @"name entry remains editable after Create settles");
+                            finish();
+                        });
+                    });
+                };
+                if (is(@"legacy-create-direct-wrapped-naming") || is(@"legacy-create-direct-interrupt")) {
+                    SGRDropdownInterrupt(self.view.window);
+                    HarnessWhen(@"first Create dismissal", ^BOOL { return !self.createSheet.viewIfLoaded.window && !self.presentedViewController; }, ^{
+                        sg_groupClosed = nil;
+                        [self touch:plus];
+                        if (is(@"legacy-create-direct-interrupt")) {
+                            HarnessWhen(@"unrelated presentation interrupts cached menu", ^BOOL {
+                                return self.presentedViewController.viewIfLoaded.window && !SGRDropdownSource(self.view.window);
+                            }, finish);
+                        } else {
+                            HarnessWhen(@"late wrapper refreshes live Create rows", ^BOOL {
+                                return dropdownRow(self.view.window, @"새 플레이리스트") != nil;
+                            }, ^{
+                                check(sg_createRequests == 2 && !sg_groupClosed && !self.createShown, @"second Create retained its dropdown");
+                                namePlaylist(@"새 플레이리스트");
+                            });
+                        }
+                    });
+                    return;
+                }
+                if ([run hasSuffix:@"-naming"]) {
+                    BOOL direct = [run hasPrefix:@"legacy-create-direct"];
+                    check((self.createSheet.view.window != self.view.window) == direct, @"native Create sheet in the requested presentation path");
+                    namePlaylist(@"플레이리스트");
+                    return;
+                }
                 if ([run isEqual:@"legacy-create-replace"]) {
                     check(self.createSheet.view.window == self.view.window, @"fixture must replace a hidden same-window sheet");
                     UIViewController *replacement = [UIViewController new];

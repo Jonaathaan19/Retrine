@@ -226,7 +226,9 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
     BOOL shared = trailing.count > 1;
     for (UIView *control in trailing) shared = shared && control.superview == host;
     SGRGlassGroupPill(host, shared ? trailing : @[], &kGroupKey, kGroupHeight, kGroupPad);
-    SGRSystemMenuWatchCreate(SGRFindByIdentifier(header, @"YourLibraryHeader.plus", &kPlusKey));
+    UIView *plus = SGRFindByIdentifier(header, @"YourLibraryHeader.plus", &kPlusKey);
+    SGRSystemMenuWatchCreate(plus);
+    if (SGBelowiOS26()) SGRWatchLegacyLibraryCreateDropdown(plus);
     CGRect row = SGFrameIn(trailing.firstObject, header);
     // Compact library's menu, as tall and as wide as the row's controls, before the first of them.
     if (SGRLibraryCompact() && header.superview) {

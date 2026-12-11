@@ -43,6 +43,7 @@ static void check(BOOL ok, NSString *what) {
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGNativeUI(void) { return NO; }
 BOOL SGRedesignAvailable(void) { return YES; }
+SGPaneKind SGGlassPaneKind(void) { return SGPaneSystem; }
 BOOL SGRStarAddOn(void) { return YES; }
 BOOL SGRPlayerPageOpen(void) { return NO; }
 BOOL SGRPlayerOverlayFaded(UIView *view) { return NO; }
@@ -177,6 +178,7 @@ UIControl *SGRDropdownSource(UIWindow *window) { return nil; }
 void SGRDropdownReturnFocus(UIView *trigger) {}
 void SGRDropdownUpdate(UIControl *anchor, UIMenu *menu) {}
 void SGRDropdownInterrupt(UIWindow *window) {}
+void SGRDropdownDismissFrom(UIView *anchor) {}
 NSArray<UIMenuElement *> *SGRAlbumCoverMenuItems(UIViewController *sheet) { return @[]; }
 
 @interface _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView : UIView @end

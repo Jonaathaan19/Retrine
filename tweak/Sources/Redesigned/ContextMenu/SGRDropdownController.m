@@ -47,10 +47,16 @@ BOOL SGRDropdownSupports(UIMenu *menu) {
 @property(nonatomic, strong) SGRDropdownAttachment *attachment;
 @property(nonatomic, strong) UIViewPropertyAnimator *motion;
 @property(nonatomic, strong) id background;
+@property(nonatomic, strong) id rowObserver;
+@property(nonatomic, copy) UIMenu *(^liveRows)(void);
+@property(nonatomic) CGPoint sourceOffset;
+@property(nonatomic, strong) UIStackView *sourceRows;
+@property(nonatomic) BOOL waiting;
 @property(nonatomic, copy) dispatch_block_t ended;
 @property(nonatomic) BOOL closing;
 - (void)finish:(UIMenuElement *)item;
 - (void)drawMenu;
+- (void)clearLiveRows;
 @end
 
 @implementation SGRDropdownAttachment
@@ -75,6 +81,14 @@ void SGRDropdownReturnFocus(UIView *trigger) {
 }
 - (void)dealloc {
     if (_background) [NSNotificationCenter.defaultCenter removeObserver:_background];
+    if (_rowObserver) [NSNotificationCenter.defaultCenter removeObserver:_rowObserver];
+}
+- (void)clearLiveRows {
+    if (self.rowObserver) [NSNotificationCenter.defaultCenter removeObserver:self.rowObserver];
+    self.rowObserver = nil;
+    self.liveRows = nil;
+    self.sourceRows = nil;
+    self.waiting = NO;
 }
 - (void)finish:(UIMenuElement *)item {
     UIWindow *host = self.host;
@@ -82,6 +96,7 @@ void SGRDropdownReturnFocus(UIView *trigger) {
     self.host = nil;
     objc_setAssociatedObject(host, &kShowing, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     self.closing = YES;
+    [self clearLiveRows];
     [self freezeMotion];
     [NSNotificationCenter.defaultCenter removeObserver:self.background];
     self.background = nil;
@@ -132,6 +147,19 @@ void SGRDropdownReturnFocus(UIView *trigger) {
     }];
     [self.motion startAnimation];
 }
+- (void)morphRowsFrom:(CGRect)from {
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+    self.panel.transform = [self transformFrom:from];
+    self.panel.alpha = 1;
+    self.rows.alpha = 0;
+    __weak SGRDropdown *weak = self;
+    self.motion = [[UIViewPropertyAnimator alloc] initWithDuration:0.26 curve:UIViewAnimationCurveEaseInOut animations:^{
+        weak.panel.transform = CGAffineTransformIdentity;
+        weak.rows.alpha = 1;
+    }];
+    [self.motion startAnimation];
+}
 - (void)close:(UIMenuElement *)action {
     if (self.closing) return;
     self.closing = YES;
@@ -140,7 +168,8 @@ void SGRDropdownReturnFocus(UIView *trigger) {
 }
 - (void)outside { [self close:nil]; }
 - (BOOL)accessibilityPerformEscape {
-    if (self.pages.count > 1) [self back];
+    if (self.liveRows || self.waiting) [self outside];
+    else if (self.pages.count > 1) [self back];
     else [self outside];
     return YES;
 }
@@ -191,6 +220,8 @@ void SGRDropdownReturnFocus(UIView *trigger) {
 }
 - (void)addItems:(NSArray *)items to:(UIStackView *)stack {
     __weak SGRDropdown *weak = self;
+    UIStackView *voiceRow = nil;
+    NSString *voice = nil;
     for (UIMenuElement *item in items) {
         if ([item isKindOfClass:UIMenu.class]) {
             UIMenu *menu = (UIMenu *)item;
@@ -228,7 +259,35 @@ void SGRDropdownReturnFocus(UIView *trigger) {
             UICommand *command = action ? nil : (UICommand *)item;
             UIMenuElementAttributes attributes = action ? action.attributes : command.attributes;
             if (attributes & UIMenuElementAttributesHidden) continue;
-            UIButton *button = [self row:item.title image:item.image subtitle:item.subtitle stack:stack tap:^{ [weak close:item]; }];
+            NSString *key = action.identifier;
+            BOOL preview = [key hasPrefix:SGRDropdownDJPreviewPrefix];
+            BOOL paired = preview && voiceRow && [[key substringFromIndex:SGRDropdownDJPreviewPrefix.length] isEqual:voice];
+            voice = [key hasPrefix:SGRDropdownDJVoicePrefix] ? [key substringFromIndex:SGRDropdownDJVoicePrefix.length] : nil;
+            UIStackView *destination = paired ? voiceRow : stack;
+            voiceRow = nil;
+            if (voice && SGUseLegacyGlass()) {
+                destination = voiceRow = [UIStackView new];
+                [stack addArrangedSubview:voiceRow];
+            }
+            UIButton *button = [self row:item.title image:item.image subtitle:item.subtitle stack:destination tap:^{
+                if (weak.waiting || weak.closing) return;
+                if (SGUseLegacyGlass() && (preview || [key isEqual:@"Vitrine.Dropdown.DJPreview"] ||
+                    (weak.liveRows && [key isEqual:SGRDropdownDJBackAction]))) {
+                    [weak.source sendAction:action];
+                } else if (SGUseLegacyGlass() && ([key isEqual:SGRDropdownDJPickerAction] ||
+                    (weak.pages.count == 1 && [key isEqual:SGRDropdownSortAction]))) {
+                    [weak.source sendAction:action];
+                    if (!weak.waiting && !weak.liveRows) [weak close:nil];
+                } else [weak close:item];
+            }];
+            if (paired) {
+                [destination insertArrangedSubview:button atIndex:0];
+                [button.widthAnchor constraintEqualToConstant:44].active = YES;
+                UIButtonConfiguration *style = button.configuration;
+                style.title = nil;
+                button.configuration = style;
+                button.accessibilityLabel = item.title;
+            }
             if (stack.axis == UILayoutConstraintAxisHorizontal) {
                 UIButtonConfiguration *config = button.configuration;
                 config.imagePlacement = NSDirectionalRectEdgeTop;
@@ -279,7 +338,7 @@ void SGRDropdownReturnFocus(UIView *trigger) {
     self.rows.axis = UILayoutConstraintAxisVertical;
     [self.panel addSubview:self.rows];
     __weak SGRDropdown *weak = self;
-    if (self.pages.count > 1) [self row:SGL(@"menu.dropdown.back", @"Back") image:[UIImage systemImageNamed:@"chevron.backward"] subtitle:nil stack:self.rows tap:^{
+    if (self.pages.count > 1 && !self.liveRows) [self row:SGL(@"menu.dropdown.back", @"Back") image:[UIImage systemImageNamed:@"chevron.backward"] subtitle:nil stack:self.rows tap:^{
         [weak back];
     }];
     [self addItems:self.pages.lastObject.children to:self.rows];
@@ -347,7 +406,7 @@ BOOL SGRDropdownPresent(UIControl *anchor, UIView *trigger, UIMenu *menu, dispat
 
 void SGRDropdownUpdate(UIControl *anchor, UIMenu *menu) {
     SGRDropdown *showing = objc_getAssociatedObject(anchor.window, &kShowing);
-    if (!showing || showing.source != anchor || showing.closing) return;
+    if (!showing || showing.source != anchor || showing.closing || showing.liveRows || showing.waiting) return;
     NSArray<UIMenu *> *prior = showing.pages.copy;
     showing.pages = [NSMutableArray arrayWithObject:menu];
     for (NSUInteger i = 1; i < prior.count; i++) {
@@ -357,4 +416,66 @@ void SGRDropdownUpdate(UIControl *anchor, UIMenu *menu) {
     }
     while (showing.origins.count >= showing.pages.count) [showing.origins removeLastObject];
     [showing drawMenu];
+}
+
+static SGRDropdown *dropdownFor(UIView *anchor) {
+    SGRDropdown *overlay = objc_getAssociatedObject(anchor.window, &kShowing);
+    return overlay && overlay.source == anchor && !overlay.closing ? overlay : nil;
+}
+
+void SGRDropdownDismissFrom(UIView *anchor) { [dropdownFor(anchor) finish:nil]; }
+
+BOOL SGRDropdownHoldForRows(UIView *anchor) {
+    SGRDropdown *overlay = dropdownFor(anchor);
+    if (!overlay || !SGUseLegacyGlass() || overlay.liveRows || overlay.waiting) return NO;
+    overlay.waiting = YES;
+    overlay.rows.userInteractionEnabled = NO;
+    return YES;
+}
+
+BOOL SGRDropdownMorphToRows(UIView *anchor, UIMenu *(^builder)(void), NSNotificationName name, id object) {
+    SGRDropdown *overlay = dropdownFor(anchor);
+    if (!overlay.waiting || !builder) return NO;
+    UIMenu *menu = builder();
+    if (!SGRDropdownSupports(menu)) return NO;
+    [overlay freezeMotion];
+    CGRect from = overlay.panel.frame;
+    overlay.sourceOffset = overlay.panel.contentOffset;
+    overlay.sourceRows = overlay.rows;
+    overlay.liveRows = builder;
+    overlay.waiting = NO;
+    [overlay.pages addObject:menu];
+    if (name) {
+        __weak SGRDropdown *weak = overlay;
+        overlay.rowObserver = [NSNotificationCenter.defaultCenter addObserverForName:name object:object queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            SGRDropdown *live = weak;
+            if (!live.liveRows || live.closing) return;
+            UIMenu *next = live.liveRows();
+            if (!SGRDropdownSupports(next)) return;
+            live.pages[live.pages.count-1] = next;
+            [live drawMenu];
+        }];
+    }
+    [overlay drawMenu];
+    overlay.panel.contentOffset = CGPointZero;
+    [overlay morphRowsFrom:from];
+    return YES;
+}
+
+BOOL SGRDropdownReturnHostedRows(UIView *anchor) {
+    SGRDropdown *overlay = dropdownFor(anchor);
+    if (!overlay.liveRows) return NO;
+    [overlay freezeMotion];
+    CGRect from = overlay.panel.frame;
+    UIStackView *source = overlay.sourceRows;
+    [overlay clearLiveRows];
+    [overlay.pages removeLastObject];
+    [overlay.rows removeFromSuperview];
+    overlay.rows = source;
+    overlay.rows.userInteractionEnabled = YES;
+    [overlay.panel addSubview:source];
+    [overlay morphRowsFrom:from];
+    overlay.panel.contentOffset = overlay.sourceOffset;
+    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, source.arrangedSubviews.firstObject);
+    return YES;
 }

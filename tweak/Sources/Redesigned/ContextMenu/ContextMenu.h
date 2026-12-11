@@ -59,6 +59,7 @@ UIButton *SGRSystemMenuButtonIn(UIView *host, UIView *spotify, SGRMenuItems lead
 // watched beside its own action, which stays Spotify's. Cheap to call on every layout; nil or a view that is no
 // control does nothing.
 void SGRSystemMenuWatchCreate(UIView *button);
+void SGRWatchLegacyLibraryCreateDropdown(UIView *button);
 
 // A target of the mod's on a control of Spotify's that only watches its touches (PlayerHeader.x's press on the header
 // buttons, which listens for a touch up inside), so is no action of the control's.
