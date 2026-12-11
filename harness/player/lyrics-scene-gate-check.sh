@@ -134,6 +134,7 @@ def slice_between(start_marker, end_marker):
     return src[i:j]
 print(slice_between("static UIImage *thumbPicture(", "// Issue #33:"))
 print(slice_between("static void syncThumb(void) {", "#pragma mark - the measurements"))
+print(slice_between("BOOL SGRPlayerLyricsOpen(void) {", "BOOL SGRPlayerPageOpen(void) {"))
 print(slice_between("static void deferLyricsHostRefresh(UIView *host, SGRLyricsPending flags) {", "// A layout pass, a new track"))
 print(slice_between("%hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController", "// The bar morphs back") + "\n%end\n")
 print(slice_between("#pragma mark - the track changing under them", "%ctor {"))

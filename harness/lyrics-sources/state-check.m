@@ -186,6 +186,7 @@ static id sg_pendingPreview;
 static void forgetPreview(void) { sg_pendingPreview = nil; }
 static void answerPreview(void) {}
 BOOL SGRPlayerLyricsAvailable(void) { return SGKaraokeLinesForTrack(SGKaraokePlayingTrack()) != nil; }
+BOOL SGRPlayerLyricsOpen(void) { return sg_open && !sg_queuePage; }
 void SGRPlayerLyricsChanged(void) {}
 void SGRPlayerLandscapeLinesChanged(void) {}
 #import "player-lyrics-watcher.inc"
