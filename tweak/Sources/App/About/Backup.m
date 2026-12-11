@@ -228,7 +228,7 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "lyrics.askMode lyrics.besideEevee lyrics.bingTranslate lyrics.culturalNotes lyrics.googleTranslate lyrics.offline lyrics.pip lyrics.pip.alignment lyrics.pip.info "
             "lyrics.pip.layout lyrics.pronunciationNotation lyrics.translateEverySong lyrics.translateOnDevice lyrics.translateTitles lyricsAllTracks lyricsCard lyricsCredit "
             "lyricsDelay lyricsFurigana lyricsJapaneseKana lyricsMeanings lyricsPreferWordTiming lyricsPronunciationHangul lyricsRomanised lyricsSimulateWords lyricsTranslationLanguage "
-            "motion.lowdata navbar planLabel.color planLabel.mode player player.audioQuality playerBackdrop playlistBackdrop redesign redesign.accent redesign.accent.auto redesign.accent.custom redesign.accentPlay "
+            "motion.lowdata navbar planLabel.backgroundColor planLabel.color planLabel.mode player player.audioQuality playerBackdrop playlistBackdrop redesign redesign.accent redesign.accent.auto redesign.accent.custom redesign.accentPlay "
             "redesign.album.adaptiveCover redesign.album.artistPicture redesign.album.fullCover redesign.album.motion redesign.album.notesPlace redesign.album.playCounts "
             "redesign.album.playCounts.place redesign.album.playCounts.source redesign.album.trackNumbers redesign.artist.adaptivePhoto redesign.artist.applePhoto "
             "redesign.artist.cutOutPlay redesign.artist.listenersInAbout redesign.artist.logo redesign.artist.motion redesign.artist.roundPlay redesign.glass.interactive "

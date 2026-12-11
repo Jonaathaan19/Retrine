@@ -14,6 +14,11 @@ static NSString *const kEncoreLabelID = @"Encore.Label";
 static NSString *const kEncoreInternalID = @"Encore.Label-internal";
 
 @interface SGPlanLabelSnapshot : NSObject
+@property (nonatomic, weak) UILabel *label;
+@property (nonatomic, weak) UIView *badgeWrapper;
+@property (nonatomic, weak) UIView *pill;
+@property (nonatomic, strong) UIColor *originalBackground;
+@property (nonatomic) BOOL originalPillHidden;
 @property (nonatomic, strong) UILabel *mirror;
 @property (nonatomic) BOOL originalHidden;
 @property (nonatomic) BOOL originalIsAccessibilityElement;
@@ -26,6 +31,8 @@ static NSString *const kEncoreInternalID = @"Encore.Label-internal";
 
 static NSHashTable<UILabel *> *trackedLabels;
 static char kSnapshotKey;
+static NSMapTable<UIView *, SGPlanLabelSnapshot *> *badgeOwners;
+static NSMapTable<UIView *, UILabel *> *detachedPills;
 static BOOL applying;
 static BOOL active;
 
@@ -70,12 +77,14 @@ static UILabel *firstDirectLabelIn(UIView *container) {
     return nil;
 }
 
+static BOOL isPlanRow(UIView *view) {
+    return SGClassNamed(view.class, @"YourPlanSideDrawer") ||
+           [view.accessibilityIdentifier isEqualToString:kYourPlanRowSideDrawerID];
+}
+
 static BOOL isInsideYourPlanSideDrawer(UIView *view) {
     for (UIView *ancestor = view.superview; ancestor; ancestor = ancestor.superview) {
-        if (SGClassNamed(ancestor.class, @"YourPlanSideDrawer") ||
-            [ancestor.accessibilityIdentifier isEqualToString:kYourPlanRowSideDrawerID]) {
-            return YES;
-        }
+        if (isPlanRow(ancestor)) return YES;
     }
     return NO;
 }
@@ -136,6 +145,7 @@ BOOL SGPlanLabelIsTargetLabel(UILabel *label) {
 
 static SGPlanLabelSnapshot *captureSnapshot(UILabel *label) {
     SGPlanLabelSnapshot *snap = [SGPlanLabelSnapshot new];
+    snap.label = label;
     BOOL prevApplying = applying;
     applying = YES;
     UILabel *mirror = [UILabel new];
@@ -185,12 +195,81 @@ static BOOL sameObject(id a, id b) {
     return a == b || [a isEqual:b];
 }
 
+static void detachBadge(SGPlanLabelSnapshot *snap) {
+    UIView *pill = snap.pill;
+    if (pill) [badgeOwners removeObjectForKey:pill];
+    if (snap.badgeWrapper) {
+        [badgeOwners removeObjectForKey:snap.badgeWrapper];
+        snap.badgeWrapper = nil;
+    }
+    if (!pill) return;
+    if (!badgeOwners.count) badgeOwners = nil;
+    // Moving a pill between rows in the same window need not move its label relative to the window.
+    if (active && [snap.label isDescendantOfView:pill]) {
+        if (!detachedPills) detachedPills = [NSMapTable weakToWeakObjectsMapTable];
+        [detachedPills setObject:snap.label forKey:pill];
+    }
+    if (!sameObject(pill.backgroundColor, snap.originalBackground)) pill.backgroundColor = snap.originalBackground;
+    if (pill.hidden != snap.originalPillHidden) pill.hidden = snap.originalPillHidden;
+    snap.pill = nil;
+    snap.originalBackground = nil;
+}
+
+static double linearChannel(NSInteger component) {
+    double c = (component & 0xFF) / 255.0;
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static NSInteger contrastingText(NSInteger rgb) {
+    double luminance = 0.2126 * linearChannel(rgb >> 16) + 0.7152 * linearChannel(rgb >> 8) + 0.0722 * linearChannel(rgb);
+    double blackContrast = (luminance + 0.05) / 0.05;
+    double whiteContrast = 1.05 / (luminance + 0.05);
+    return blackContrast > whiteContrast ? 0 : 0xFFFFFF;
+}
+
+static NSInteger styleBadge(SGPlanLabelSnapshot *snap, SGPlanLabelMode mode, NSInteger textRGB) {
+    UILabel *label = snap.label;
+    UIView *badge = [label.accessibilityIdentifier isEqualToString:kSideDrawerBadgeID] ? label : label.superview;
+    UIView *pill = badge.superview;
+    // Spotify's badge has its own rounded, single-child UIView, not the row or its layout stack.
+    if (![badge.accessibilityIdentifier isEqualToString:kSideDrawerBadgeID] ||
+        ![pill isMemberOfClass:UIView.class] || isPlanRow(pill) ||
+        pill.layer.cornerRadius <= 0 || pill.subviews.count != 1 || !isInsideYourPlanSideDrawer(pill)) {
+        detachBadge(snap);
+        return textRGB;
+    }
+    if (snap.pill != pill) {
+        detachBadge(snap);
+        snap.pill = pill;
+        snap.originalBackground = pill.backgroundColor;
+        snap.originalPillHidden = pill.hidden;
+        [detachedPills removeObjectForKey:pill];
+        if (!detachedPills.count) detachedPills = nil;
+        if (!badgeOwners) {
+            badgeOwners = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                                valueOptions:NSPointerFunctionsStrongMemory];
+        }
+        [badgeOwners setObject:snap forKey:pill];
+        if (badge != label) {
+            snap.badgeWrapper = badge;
+            [badgeOwners setObject:snap forKey:badge];
+        }
+    }
+    NSInteger rgb = mode == SGPlanLabelModeCustom ? SGPlanLabelBackgroundColorRGB() : SGPlanLabelNoColor;
+    UIColor *background = rgb == SGPlanLabelNoColor ? snap.originalBackground : srgbColor(rgb);
+    if (!sameObject(pill.backgroundColor, background)) pill.backgroundColor = background;
+    BOOL hidden = mode == SGPlanLabelModeHidden || snap.originalPillHidden;
+    if (pill.hidden != hidden) pill.hidden = hidden;
+    return rgb != SGPlanLabelNoColor && textRGB == SGPlanLabelNoColor ? contrastingText(rgb) : textRGB;
+}
+
 static void restoreLabel(UILabel *label, BOOL layoutNow) {
     SGPlanLabelSnapshot *snap = objc_getAssociatedObject(label, &kSnapshotKey);
     if (!snap) return;
 
     BOOL prevApplying = applying;
     applying = YES;
+    detachBadge(snap);
     label.hidden = snap.originalHidden;
     label.isAccessibilityElement = snap.originalIsAccessibilityElement;
     label.accessibilityElementsHidden = snap.originalAccessibilityElementsHidden;
@@ -218,6 +297,7 @@ static void applyCustomStyle(UILabel *label, SGPlanLabelSnapshot *snap, BOOL lay
     BOOL prevApplying = applying;
     applying = YES;
 
+    customRGB = styleBadge(snap, mode, customRGB);
     BOOL geometryChanged = NO;
     if (mode == SGPlanLabelModeHidden) {
         if (!label.hidden) {
@@ -332,6 +412,7 @@ void SGPlanLabelApplyToViewHierarchy(UIView *root) {
     }
     active = SGPlanLabelIsActive();
     if (!active) {
+        detachedPills = nil;
         for (UILabel *label in trackedLabels.allObjects) {
             restoreLabel(label, YES);
         }
@@ -348,6 +429,7 @@ void SGRefreshPlanLabels(void) {
     }
     active = SGPlanLabelIsActive();
     if (!active) {
+        detachedPills = nil;
         for (UILabel *label in trackedLabels.allObjects) {
             restoreLabel(label, YES);
         }
@@ -577,11 +659,61 @@ void SGRefreshPlanLabels(void) {
 
 %end
 
+static SGPlanLabelSnapshot *badgeOwner(UIView *view) {
+    if (!active || applying || !NSThread.isMainThread || !badgeOwners) return nil;
+    SGPlanLabelSnapshot *snap = [badgeOwners objectForKey:view];
+    if (snap && !snap.label) {
+        detachBadge(snap);
+        return nil;
+    }
+    return snap;
+}
+
 %hook UIView
 
-- (void)setAccessibilityIdentifier:(NSString *)identifier {
+- (void)setBackgroundColor:(UIColor *)color {
+    SGPlanLabelSnapshot *snap = badgeOwner(self);
+    if (snap && snap.pill == self) {
+        snap.originalBackground = color;
+        syncLabel(snap.label, NO);
+        return;
+    }
+    %orig(color);
+}
+
+- (void)setHidden:(BOOL)hidden {
+    SGPlanLabelSnapshot *snap = badgeOwner(self);
+    if (snap && snap.pill == self) {
+        snap.originalPillHidden = hidden;
+        syncLabel(snap.label, NO);
+        return;
+    }
+    %orig(hidden);
+}
+
+- (void)didMoveToSuperview {
     %orig;
-    if (!active || applying || !NSThread.isMainThread || [self isKindOfClass:UILabel.class]) return;
+    if (!active || applying || !NSThread.isMainThread) return;
+    SGPlanLabelSnapshot *snap = badgeOwner(self);
+    UILabel *label = snap.label ?: [detachedPills objectForKey:self];
+    if (label && [label isDescendantOfView:self]) syncLabel(label, NO);
+}
+
+- (void)setAccessibilityIdentifier:(NSString *)identifier {
+    if (!active || applying || !NSThread.isMainThread || [self isKindOfClass:UILabel.class]) {
+        %orig;
+        return;
+    }
+    BOOL wasRow = [self.accessibilityIdentifier isEqualToString:kYourPlanRowSideDrawerID];
+    %orig;
+    if (wasRow && ![identifier isEqualToString:kYourPlanRowSideDrawerID]) {
+        for (UILabel *label in trackedLabels.allObjects) {
+            if ([label isDescendantOfView:self]) syncLabel(label, NO);
+        }
+        return;
+    }
+    SGPlanLabelSnapshot *snap = badgeOwner(self);
+    if (snap) syncLabel(snap.label, NO);
     if ([identifier isEqualToString:kCurrentPlanCardTitleID] ||
         [identifier isEqualToString:kSideDrawerBadgeID] ||
         [identifier isEqualToString:kYourPlanRowSideDrawerID]) {

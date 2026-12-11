@@ -7,6 +7,7 @@
 #define SGKeyPlanLabelMode @"spotifyglass.planLabel.mode"
 #define SGKeyPlanLabelText @"spotifyglass.planLabel.text"
 #define SGKeyPlanLabelColor @"spotifyglass.planLabel.color"
+#define SGKeyPlanLabelBackgroundColor @"spotifyglass.planLabel.backgroundColor"
 
 typedef NS_ENUM(NSInteger, SGPlanLabelMode) {
     SGPlanLabelModeDefault = 0,
@@ -26,6 +27,8 @@ void SGPlanLabelSetCustomText(NSString *text);
 
 NSInteger SGPlanLabelCustomColorRGB(void);
 void SGPlanLabelSetCustomColorRGB(NSInteger rgb);
+NSInteger SGPlanLabelBackgroundColorRGB(void);
+void SGPlanLabelSetBackgroundColorRGB(NSInteger rgb);
 
 BOOL SGPlanLabelIsActive(void);
 NSString *SGPlanLabelSummary(void);

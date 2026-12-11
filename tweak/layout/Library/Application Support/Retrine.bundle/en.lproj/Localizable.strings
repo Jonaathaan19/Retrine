@@ -2772,17 +2772,18 @@
 "settings.pixie.ui.unknown_error" = "unknown error";
 "settings.pixie.ui.waiting" = "Waiting";
 
-"settings.plan_label.color.title" = "Label color";
-"settings.plan_label.custom.footer" = "Leave text or color set to Default to keep Spotify's original value.";
+"settings.plan_label.background.title" = "Badge background";
+"settings.plan_label.color.title" = "Text color";
+"settings.plan_label.custom.footer" = "The background changes only the plan badge in the side drawer. With a custom background and Text color set to Default, the badge uses black or white text for contrast.";
 "settings.plan_label.custom.header" = "Custom appearance";
 "settings.plan_label.display.header" = "Display";
-"settings.plan_label.intro" = "Changes only how your plan name appears in Account settings. Does not change your actual Spotify subscription or features. Applies immediately.";
+"settings.plan_label.intro" = "Changes how your plan name appears in Account settings and the side drawer. Your Spotify subscription and features stay the same.";
 "settings.plan_label.mode.custom" = "Custom";
 "settings.plan_label.mode.default" = "Default";
 "settings.plan_label.mode.hidden" = "Hidden";
 "settings.plan_label.mode.title" = "Mode";
-"settings.plan_label.reset_color.title" = "Reset color to default";
-"settings.plan_label.subtitle" = "Customize or hide the plan name in Account settings";
+"settings.plan_label.reset_color.title" = "Reset colors to default";
+"settings.plan_label.subtitle" = "Customize or hide the plan name in Account settings and the side drawer";
 "settings.plan_label.text.alert.message" = "Enter custom text for the plan label, or leave blank to keep Spotify's original text.";
 "settings.plan_label.text.alert.title" = "Label text";
 "settings.plan_label.text.placeholder" = "e.g. Spotify Premium";
@@ -3149,7 +3150,7 @@
 "settings.search.none" = "No Results";
 "settings.search.pip.keywords" = "PiP floating lyrics video";
 "settings.search.placeholder" = "Search";
-"settings.search.plan_label.keywords" = "your plan spotify free premium badge label account text color colour hide";
+"settings.search.plan_label.keywords" = "your plan spotify free premium side drawer badge background label account text color colour contrast hide";
 "settings.search.playback.keywords" = "sleep timer blocked artists songs lossless import load ahead prefetch";
 "settings.search.player.keywords" = "now playing shuffle repeat gestures queue";
 "settings.search.playlists.keywords" = "playlist page album cover";

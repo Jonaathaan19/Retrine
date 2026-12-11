@@ -74,27 +74,36 @@ void SGPlanLabelSetCustomText(NSString *text) {
     SGRefreshPlanLabels();
 }
 
-NSInteger SGPlanLabelCustomColorRGB(void) {
-    NSInteger rgb = SGInt(SGKeyPlanLabelColor, SGPlanLabelNoColor);
+static NSInteger colorRGB(NSString *key) {
+    NSInteger rgb = SGInt(key, SGPlanLabelNoColor);
     if (rgb < 0 || rgb > 0xFFFFFF) return SGPlanLabelNoColor;
     return rgb;
 }
 
-void SGPlanLabelSetCustomColorRGB(NSInteger rgb) {
+static void setColorRGB(NSString *key, NSInteger rgb) {
     if (rgb >= 0 && rgb <= 0xFFFFFF) {
-        SGSetInt(SGKeyPlanLabelColor, rgb);
+        SGSetInt(key, rgb);
     } else {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyPlanLabelColor];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
         SGPrefsChanged();
     }
     SGRefreshPlanLabels();
+}
+
+NSInteger SGPlanLabelCustomColorRGB(void) { return colorRGB(SGKeyPlanLabelColor); }
+void SGPlanLabelSetCustomColorRGB(NSInteger rgb) { setColorRGB(SGKeyPlanLabelColor, rgb); }
+NSInteger SGPlanLabelBackgroundColorRGB(void) { return colorRGB(SGKeyPlanLabelBackgroundColor); }
+void SGPlanLabelSetBackgroundColorRGB(NSInteger rgb) { setColorRGB(SGKeyPlanLabelBackgroundColor, rgb); }
+
+static BOOL hasCustomColor(void) {
+    return SGPlanLabelCustomColorRGB() != SGPlanLabelNoColor || SGPlanLabelBackgroundColorRGB() != SGPlanLabelNoColor;
 }
 
 BOOL SGPlanLabelIsActive(void) {
     SGPlanLabelMode mode = SGPlanLabelModeNow();
     if (mode == SGPlanLabelModeHidden) return YES;
     if (mode == SGPlanLabelModeCustom) {
-        return SGPlanLabelCustomText() != nil || SGPlanLabelCustomColorRGB() != SGPlanLabelNoColor;
+        return SGPlanLabelCustomText() != nil || hasCustomColor();
     }
     return NO;
 }
@@ -106,6 +115,7 @@ NSString *SGPlanLabelSummary(void) {
     NSString *customText = SGPlanLabelCustomText();
     if (customText.length) return customText;
     NSInteger rgb = SGPlanLabelCustomColorRGB();
+    if (rgb == SGPlanLabelNoColor) rgb = SGPlanLabelBackgroundColorRGB();
     if (rgb != SGPlanLabelNoColor) return [NSString stringWithFormat:@"#%06lX", (long)rgb];
     return SGL(@"settings.plan_label.mode.custom", @"Custom");
 }
@@ -129,6 +139,28 @@ static void promptForCustomText(void (^onSaved)(void)) {
     }]];
     SGPresentDark(alert);
     [SGTopController() presentViewController:alert animated:YES completion:nil];
+}
+
+static SGModRow *colorRow(NSString *title, NSString *key, void (^refreshPage)(void)) {
+    SGModRow *row = SGStatActionRow(title, nil, ^NSString *{
+        NSInteger rgb = colorRGB(key);
+        return rgb == SGPlanLabelNoColor ? SGL(@"settings.plan_label.value.default", @"Default")
+                                         : [NSString stringWithFormat:@"#%06lX", (long)rgb];
+    }, ^{
+        NSInteger initial = colorRGB(key);
+        SGPickColor(title, initial == SGPlanLabelNoColor ? kDefaultPickerRGB : initial, ^(NSInteger rgb) {
+            setColorRGB(key, rgb);
+            refreshPage();
+        });
+    });
+    row.swatch = ^UIColor *{
+        NSInteger rgb = colorRGB(key);
+        return SGColorRGB(rgb == SGPlanLabelNoColor ? kDefaultPickerRGB : rgb);
+    };
+    row.visible = ^BOOL { return SGPlanLabelModeNow() == SGPlanLabelModeCustom; };
+    SGSearchIdentified(row, key);
+    SGWithSymbol(row, @"eyedropper");
+    return row;
 }
 
 UIViewController *SGPlanLabelSettingsPage(void) {
@@ -163,43 +195,28 @@ UIViewController *SGPlanLabelSettingsPage(void) {
     SGSearchIdentified(textRow, SGKeyPlanLabelText);
     SGWithSymbol(textRow, @"character.cursor.ibeam");
 
-    NSString *colorTitle = SGL(@"settings.plan_label.color.title", @"Label color");
-    SGModRow *colorRow = SGStatActionRow(colorTitle, nil, ^NSString *{
-        NSInteger rgb = SGPlanLabelCustomColorRGB();
-        return rgb == SGPlanLabelNoColor ? SGL(@"settings.plan_label.value.default", @"Default")
-                                         : [NSString stringWithFormat:@"#%06lX", (long)rgb];
-    }, ^{
-        NSInteger initial = SGPlanLabelCustomColorRGB();
-        SGPickColor(colorTitle, initial == SGPlanLabelNoColor ? kDefaultPickerRGB : initial, ^(NSInteger rgb) {
-            SGPlanLabelSetCustomColorRGB(rgb);
-            refreshPage();
-        });
-    });
-    colorRow.swatch = ^UIColor *{
-        NSInteger rgb = SGPlanLabelCustomColorRGB();
-        return SGColorRGB(rgb == SGPlanLabelNoColor ? kDefaultPickerRGB : rgb);
-    };
-    colorRow.visible = ^BOOL { return SGPlanLabelModeNow() == SGPlanLabelModeCustom; };
-    SGSearchIdentified(colorRow, SGKeyPlanLabelColor);
-    SGWithSymbol(colorRow, @"eyedropper");
-
-    SGModRow *resetColorRow = SGActionRow(SGL(@"settings.plan_label.reset_color.title", @"Reset color to default"), nil, ^{
-        SGPlanLabelSetCustomColorRGB(SGPlanLabelNoColor);
+    SGModRow *background = colorRow(SGL(@"settings.plan_label.background.title", @"Badge background"), SGKeyPlanLabelBackgroundColor, refreshPage);
+    SGModRow *foreground = colorRow(SGL(@"settings.plan_label.color.title", @"Text color"), SGKeyPlanLabelColor, refreshPage);
+    SGModRow *resetColorRow = SGActionRow(SGL(@"settings.plan_label.reset_color.title", @"Reset colors to default"), nil, ^{
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyPlanLabelBackgroundColor];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyPlanLabelColor];
+        SGPrefsChanged();
+        SGRefreshPlanLabels();
         refreshPage();
     });
     resetColorRow.visible = ^BOOL {
-        return SGPlanLabelModeNow() == SGPlanLabelModeCustom && SGPlanLabelCustomColorRGB() != SGPlanLabelNoColor;
+        return SGPlanLabelModeNow() == SGPlanLabelModeCustom && hasCustomColor();
     };
     SGSearchIdentified(resetColorRow, @"action.planLabel.resetColor");
     SGWithSymbol(resetColorRow, @"arrow.counterclockwise");
 
     SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.plan_label.title", @"Plan label")
-        intro:SGL(@"settings.plan_label.intro", @"Changes only how your plan name appears in Account settings. Does not change your actual Spotify subscription or features. Applies immediately.")
+        intro:SGL(@"settings.plan_label.intro", @"Changes how your plan name appears in Account settings and the side drawer. Your Spotify subscription and features stay the same.")
         sections:@[
             SGSection(SGL(@"settings.plan_label.display.header", @"Display"), @[modeRow]),
             SGNotedSection(SGL(@"settings.plan_label.custom.header", @"Custom appearance"),
-                           @[textRow, colorRow, resetColorRow],
-                           SGL(@"settings.plan_label.custom.footer", @"Leave text or color set to Default to keep Spotify's original value.")),
+                           @[textRow, background, foreground, resetColorRow],
+                           SGL(@"settings.plan_label.custom.footer", @"The background changes only the plan badge in the side drawer. With a custom background and Text color set to Default, the badge uses black or white text for contrast.")),
         ]
         footer:nil];
     weakPage = page;
@@ -210,10 +227,10 @@ SGModRow *SGPlanLabelRow(void) {
     SGModRow *row = SGPageRow(SGL(@"settings.plan_label.title", @"Plan label"), ^UIViewController *{
         return SGPlanLabelSettingsPage();
     });
-    row.subtitle = SGL(@"settings.plan_label.subtitle", @"Customize or hide the plan name in Account settings");
+    row.subtitle = SGL(@"settings.plan_label.subtitle", @"Customize or hide the plan name in Account settings and the side drawer");
     row.value = ^NSString *{ return SGPlanLabelSummary(); };
     SGWithSymbol(row, @"tag");
     SGSearchIdentified(row, @"page.planLabel");
-    SGSearchKeywords(row, SGL(@"settings.search.plan_label.keywords", @"your plan spotify free premium badge label account text color colour hide"));
+    SGSearchKeywords(row, SGL(@"settings.search.plan_label.keywords", @"your plan spotify free premium side drawer badge background label account text color colour contrast hide"));
     return row;
 }
