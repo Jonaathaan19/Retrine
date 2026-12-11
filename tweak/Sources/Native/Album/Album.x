@@ -65,8 +65,9 @@ static char kBackdropKey, kSourceKey, kArtworkKey;
 static void applyBackdrop(UIView *page) {
     if (!SGFlag(SGKeyAlbumBackdrop, NO)) return;
     __block UIImage *image = nil;
-    SGForEachView(SGFindIdentifier(page, @"CreativeWorkPlatform.Components.UI.ArtWorkElement.WithCoverArt", &kArtworkKey), ^(UIView *v) {
-        if (!image && [v isKindOfClass:UIImageView.class]) image = ((UIImageView *)v).image;
+    SGFirstView(SGFindIdentifier(page, @"CreativeWorkPlatform.Components.UI.ArtWorkElement.WithCoverArt", &kArtworkKey), ^BOOL(UIView *v) {
+        if ([v isKindOfClass:UIImageView.class]) image = ((UIImageView *)v).image;
+        return image != nil;
     });
     UIView *header = page.subviews.firstObject;
     if (!image || !SGClassNamed(header.class, @"HeaderView")) return;
@@ -111,10 +112,10 @@ enum { kSections = sizeof(sections) / sizeof(sections[0]) };
 // The heading's title, the copyright's identifier, or @"" for any other cell.
 static NSString *headingIn(UIView *cell) {
     __block NSString *title = nil;
-    SGForEachView(cell, ^(UIView *v) {
-        if (title) return;
+    SGFirstView(cell, ^BOOL(UIView *v) {
         if ([v.accessibilityIdentifier isEqualToString:@"Album.Copyright"]) title = v.accessibilityIdentifier;
         else if (SGClassNamed(v.class, @"SectionHeadingHome") && v.accessibilityLabel.length) title = v.accessibilityLabel;
+        return title != nil;
     });
     return title ?: @"";
 }

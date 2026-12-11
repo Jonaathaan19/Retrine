@@ -163,9 +163,8 @@ static CAGradientLayer *fadeMask(CALayer *host, NSArray<NSNumber *> *locations) 
 }
 
 static UIImageView *artworkSourceIn(UIView *artwork) {
-    __block UIImageView *source = nil;
-    SGForEachView(artwork, ^(UIView *v) {
-        if (!source && [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) source = (UIImageView *)v;
+    UIImageView *source = (UIImageView *)SGFirstView(artwork, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image;
     });
     return source;
 }
@@ -319,10 +318,9 @@ enum { kSections = sizeof(sections) / sizeof(sections[0]) };
 // The heading's title, or @"" for a cell that is not a heading.
 static NSString *headingIn(UIView *cell) {
     __block NSString *title = nil;
-    SGForEachView(cell, ^(UIView *v) {
-        if (!title && SGClassNamed(v.class, @"SectionHeadingHome") && v.accessibilityLabel.length) {
-            title = v.accessibilityLabel;
-        }
+    SGFirstView(cell, ^BOOL(UIView *v) {
+        if (SGClassNamed(v.class, @"SectionHeadingHome") && v.accessibilityLabel.length) title = v.accessibilityLabel;
+        return title != nil;
     });
     return title ?: @"";
 }

@@ -13,13 +13,15 @@ __weak UIView *sg_npvBackdropRoot = nil;
         %orig;
         return;
     }
-    if (color && (sg_lyricsCardRoot || sg_lyricsPageRoot || sg_homeRoot || sg_npvBackdropRoot)) {
+    UIView *home = sg_homeRoot;
+    if (home && !SGIsBaseSurface(color)) home = nil;
+    if (color && (sg_lyricsCardRoot || sg_lyricsPageRoot || home || sg_npvBackdropRoot)) {
         UIView *view = (UIView *)self.delegate;
         if ([view isKindOfClass:UIView.class] && view.layer == self && !SGKeepsColor(view)) {
-            UIView *card = sg_lyricsCardRoot, *page = sg_lyricsPageRoot, *plane = sg_npvBackdropRoot, *home = sg_homeRoot;
+            UIView *card = sg_lyricsCardRoot, *page = sg_lyricsPageRoot, *plane = sg_npvBackdropRoot;
             for (UIView *v = view; v; v = v.superview) {
                 if ([v isKindOfClass:UIVisualEffectView.class]) break;
-                if (v == card || v == page || v == plane || (v == home && SGIsBaseSurface(color))) {
+                if (v == card || v == page || v == plane || v == home) {
                     color = NULL;
                     break;
                 }

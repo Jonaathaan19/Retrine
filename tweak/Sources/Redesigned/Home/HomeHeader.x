@@ -86,8 +86,9 @@ static NSString *tabName(UIWindow *window) {
     tries++;
     UIView *item = SGRFindByIdentifier(window, @"TabBar.Item.Home", &kTabKey);
     __block NSString *name = nil;
-    if (item) SGForEachView(item, ^(UIView *v) {
-        if (!name && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) name = ((UILabel *)v).text;
+    if (item) SGFirstView(item, ^BOOL(UIView *v) {
+        if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) name = ((UILabel *)v).text;
+        return name != nil;
     });
     if (!name) {
         if (tries == kTitleTries) SGLog(@"redesign home: the Home tab's name not found, the title stays English");
@@ -123,11 +124,8 @@ static NSArray<UIControl *> *chips(UIStackView *stack) {
 // The chip in effect: selected, or drawn solid with its glass hidden (home-feed-default, trees 2026-10-11).
 static BOOL chosen(UIControl *chip) {
     if (chip.selected) return YES;
-    __block BOOL solid = NO;
-    SGForEachView(chip, ^(UIView *v) {
-        if ([v isKindOfClass:NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView")] && v.hidden) solid = YES;
-    });
-    return solid;
+    Class glass = NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView");
+    return SGFirstView(chip, ^BOOL(UIView *v) { return v.hidden && [v isKindOfClass:glass]; }) != nil;
 }
 
 static UIColor *chipAccent(UIView *v) {
@@ -271,8 +269,8 @@ static NSArray<UIMenuElement *> *menuElements(void) {
 static UIControl *connectButton(UIView *window) {
     UIView *holder = window ? SGRFindByIdentifier(window, @"Components.ConnectButtonOutputSwitcher", &kConnectKey) : nil;
     __block UIControl *button = [holder isKindOfClass:UIControl.class] ? (UIControl *)holder : nil;
-    if (!button) SGForEachView(holder, ^(UIView *v) {
-        if (!button && [v isKindOfClass:UIControl.class]) button = (UIControl *)v;
+    if (!button) button = (UIControl *)SGFirstView(holder, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIControl.class];
     });
     return button;
 }
@@ -460,11 +458,9 @@ UIImageView *SGRHomeFridayBannerImage(UIView *root) {
     NSIndexPath *confirmed = nil;
     if (!path || !SGRHomeArtworkSlots((id)list, &confirmed, NULL, NULL) || ![confirmed isEqual:path] ||
         ![((UICollectionView *)list).indexPathsForVisibleItems containsObject:path]) return nil;
-    __block UIImageView *picture = nil;
-    SGForEachView(root, ^(UIView *part) {
-        if (!picture && [part isKindOfClass:UIImageView.class]) picture = (id)part;
+    return (UIImageView *)SGFirstView(root, ^BOOL(UIView *part) {
+        return [part isKindOfClass:UIImageView.class];
     });
-    return picture;
 }
 
 static SGRHomeFridayPage *fridayPage(UIView *page, BOOL make) {
@@ -815,33 +811,28 @@ static void watchFridayPicture(UIView *page, SGRHomeFridayPicture *place, UIImag
 
 // Whether the cell has a shelf heading (`any`), and one whose text names New Music Friday.
 static BOOL fridayHeadingIn(UIView *content, BOOL *any) {
-    __block BOOL found = NO;
     *any = NO;
-    SGForEachView(content, ^(UIView *part) {
-        if (found || part.hidden || ![part.accessibilityIdentifier isEqualToString:kShelfHeadingID]) return;
+    return SGFirstView(content, ^BOOL(UIView *part) {
+        if (part.hidden || ![part.accessibilityIdentifier isEqualToString:kShelfHeadingID]) return NO;
         *any = YES;
-        SGForEachView(part, ^(UIView *node) {
-            if ([node.accessibilityLabel containsString:kFridayBrand] ||
-                ([node isKindOfClass:UILabel.class] && [((UILabel *)node).text containsString:kFridayBrand])) found = YES;
-        });
-    });
-    return found;
+        return SGFirstView(part, ^BOOL(UIView *node) {
+            return [node.accessibilityLabel containsString:kFridayBrand] ||
+                   ([node isKindOfClass:UILabel.class] && [((UILabel *)node).text containsString:kFridayBrand]);
+        }) != nil;
+    }) != nil;
 }
 
 // The New Music Friday playlist's card in the cell, and its cover: Spotify's image view in the card's picture holder,
 // transparent or not, never a copy drawn over it (Top picks').
 static UIView *fridayCardIn(UIView *content, UIImageView **cover) {
-    __block UIView *card = nil;
-    SGForEachView(content, ^(UIView *part) {
-        if (!card && !part.hidden && [part.accessibilityIdentifier isEqualToString:kHomeCardID] &&
-            [part.accessibilityLabel hasPrefix:kFridayBrand]) card = part;
+    UIView *card = SGFirstView(content, ^BOOL(UIView *part) {
+        return !part.hidden && [part.accessibilityIdentifier isEqualToString:kHomeCardID] &&
+               [part.accessibilityLabel hasPrefix:kFridayBrand];
     });
-    __block UIImageView *source = nil;
-    if (card) SGForEachView(card, ^(UIView *part) {
-        if (source || ![part isKindOfClass:UIImageView.class] || ![part.superview.accessibilityIdentifier isEqualToString:kCoverHolderID]) return;
-        if (part.superview.bounds.size.width >= kFridayCoverMinSide) source = (UIImageView *)part;
+    *cover = (UIImageView *)SGFirstView(card, ^BOOL(UIView *part) {
+        return [part isKindOfClass:UIImageView.class] && [part.superview.accessibilityIdentifier isEqualToString:kCoverHolderID] &&
+               part.superview.bounds.size.width >= kFridayCoverMinSide;
     });
-    *cover = source;
     return card;
 }
 
@@ -850,11 +841,12 @@ static UIImageView *fridayBannerIn(UIView *content) {
     static Class banner;
     if (!banner) banner = NSClassFromString(kFridayBannerClass);
     __block UIImageView *picture = nil;
-    if (banner) SGForEachView(content, ^(UIView *part) {
-        if (picture || ![part isKindOfClass:banner]) return;
-        SGForEachView(part, ^(UIView *node) {
-            if (!picture && [node isKindOfClass:UIImageView.class] && [node.accessibilityLabel hasPrefix:kFridayBrand]) picture = (UIImageView *)node;
+    if (banner) SGFirstView(content, ^BOOL(UIView *part) {
+        if (![part isKindOfClass:banner]) return NO;
+        picture = (UIImageView *)SGFirstView(part, ^BOOL(UIView *node) {
+            return [node isKindOfClass:UIImageView.class] && [node.accessibilityLabel hasPrefix:kFridayBrand];
         });
+        return picture != nil;
     });
     return picture;
 }
@@ -930,8 +922,9 @@ static UIImageView *slotImage(UIView *page, SGRHomeFridayArt *art, SGRHomeFriday
     if (slot == art.banner) {
         UIView *content = visibleAt(list, banner).contentView;
         __block UIImageView *image = nil;
-        SGForEachView(content, ^(UIView *v) {
-            if (!image && [v isKindOfClass:NSClassFromString(kFridayBannerClass)]) image = SGRHomeFridayBannerImage(v);
+        SGFirstView(content, ^BOOL(UIView *v) {
+            if ([v isKindOfClass:NSClassFromString(kFridayBannerClass)]) image = SGRHomeFridayBannerImage(v);
+            return image != nil;
         });
         return image;
     }
@@ -953,9 +946,7 @@ static UIImageView *slotImage(UIView *page, SGRHomeFridayArt *art, SGRHomeFriday
     } else if (slot == art.cover) return nil;
     if (ambiguous || ![card.accessibilityIdentifier isEqual:kHomeCardID]) return nil;
     UIView *holder = SGRFindByIdentifier(card, kCoverHolderID, NULL);
-    __block UIImageView *image = nil;
-    SGForEachView(holder, ^(UIView *v) { if (!image && [v isKindOfClass:UIImageView.class]) image = (id)v; });
-    return image;
+    return (UIImageView *)SGFirstView(holder, ^BOOL(UIView *v) { return [v isKindOfClass:UIImageView.class]; });
 }
 
 static void bindSlot(UIView *page, SGRHomeFridayArt *art, SGRHomeFridayPicture *slot, UIImageView *view) {

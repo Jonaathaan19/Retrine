@@ -78,8 +78,9 @@ static SGRSearchKind kindOf(UIView *root) {
 // What a dropped cell holds, for the log: the first identifier in it, else its root's class.
 static NSString *describe(UIView *root) {
     __block NSString *identifier = nil;
-    SGForEachView(root, ^(UIView *v) {
-        if (!identifier && v.accessibilityIdentifier.length) identifier = v.accessibilityIdentifier;
+    SGFirstView(root, ^BOOL(UIView *v) {
+        if (v.accessibilityIdentifier.length) identifier = v.accessibilityIdentifier;
+        return identifier != nil;
     });
     return identifier ?: NSStringFromClass(root.class);
 }

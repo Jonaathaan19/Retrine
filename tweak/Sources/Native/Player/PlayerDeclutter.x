@@ -54,11 +54,7 @@ static BOOL onPlayer(UICollectionViewCell *cell) {
 // An ad among the cards (a sponsored playlist's "Advertisement" card, 9.1.78): built of Encore's own views, it is
 // told apart only by its identifiers, Components.UI.Ads.FullbleedDisplayAd and the like. Hide ads drops it.
 static BOOL holdsAd(UIView *cell) {
-    __block BOOL found = NO;
-    SGForEachView(cell, ^(UIView *v) {
-        if (!found && [v.accessibilityIdentifier hasPrefix:@"Components.UI.Ads."]) found = YES;
-    });
-    return found;
+    return SGFirstView(cell, ^BOOL(UIView *v) { return [v.accessibilityIdentifier hasPrefix:@"Components.UI.Ads."]; }) != nil;
 }
 
 static NSString *hiddenKeyFor(UICollectionViewCell *cell) {

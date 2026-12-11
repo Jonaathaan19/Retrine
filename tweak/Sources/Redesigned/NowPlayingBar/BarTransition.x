@@ -23,7 +23,7 @@
 static void collectPanes(UIView *view, NSMutableArray<UIView *> *panes) {
     for (UIView *sub in view.subviews) {
         if (sub.hidden || sub.alpha < 0.01) continue;
-        if (SGIsGlassSurface(sub) || (!SGBelowiOS26() && [NSStringFromClass(sub.class) hasSuffix:@"PlatterView"])) {
+        if (SGIsGlassSurface(sub) || (!SGBelowiOS26() && SGClassEndsWith(sub.class, @"PlatterView"))) {
             [panes addObject:sub];
             continue;
         }

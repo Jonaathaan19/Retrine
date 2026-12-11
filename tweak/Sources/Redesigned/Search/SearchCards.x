@@ -152,7 +152,7 @@ static void paint(SGRSearchCardParts *parts, UIColor *color) {
 // card is given its new name without a pass), so it never shows the last card's.
 static UILabel *spotifyTitleIn(UIView *content, UIView **holder) {
     for (UIView *sub in content.subviews) {
-        if (![NSStringFromClass(sub.class) containsString:@"EncoreLabel"]) continue;
+        if (!SGClassNamed(sub.class, @"EncoreLabel")) continue;
         for (UIView *inner in sub.subviews) {
             if (![inner isKindOfClass:UILabel.class]) continue;
             if (holder) *holder = sub;

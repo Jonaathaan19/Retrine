@@ -320,8 +320,8 @@ static float dot(const float *a, const float *b, vDSP_Length n) {
 }
 
 // Normalized correlation of `capture` against `window` (both n long), and the gain that maps the file onto it.
-static float match(const float *capture, const float *window, vDSP_Length n, float *gain) {
-    float cc = dot(capture, window, n), aa = dot(window, window, n), ss = dot(capture, capture, n);
+static float match(const float *capture, float ss, const float *window, vDSP_Length n, float *gain) {
+    float cc = dot(capture, window, n), aa = dot(window, window, n);
     if (gain) *gain = aa > 0 ? cc / aa : 0;
     return aa > 0 && ss > 0 ? cc / sqrtf(aa * ss) : 0;
 }
@@ -335,11 +335,12 @@ static uint64_t refine(int64_t from, int64_t to, float *score, float *gain) {
     uint64_t best = from;
     *score = -2;
     if (!window) return best;
+    float ss = dot(sg_cap, sg_cap, sg_capLength);
     for (int64_t lag = from; lag <= to; lag++) {
-        float s = match(sg_cap, window + (lag - from), sg_capLength, NULL);
+        float s = match(sg_cap, ss, window + (lag - from), sg_capLength, NULL);
         if (s > *score) { *score = s; best = lag; }
     }
-    match(sg_cap, window + (best - from), sg_capLength, gain);
+    match(sg_cap, ss, window + (best - from), sg_capLength, gain);
     free(window);
     return best;
 }

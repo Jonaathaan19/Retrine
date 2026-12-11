@@ -772,7 +772,7 @@ CGFloat SGDJQueueActionLeadingEdge(UIView *page,UIView *edit) {
     CGRect frame = [edit convertRect:edit.bounds toView:page];
     __block CGFloat edge = CGRectGetMinX(frame);
     SGForEachView(page,^(UIView *v){
-        if (v == edit || ![NSStringFromClass(v.class) isEqual:@"_TtCOOO17NowPlaying_ECMKit11QueueHeader2UI7Private10PillButton"] ||
+        if (v == edit || !SGClassIs(v.class, @"_TtCOOO17NowPlaying_ECMKit11QueueHeader2UI7Private10PillButton") ||
             !shown(v,page) || [edit isDescendantOfView:v]) return;
         CGRect f = [v convertRect:v.bounds toView:page];
         if (CGRectIntersectsRect(page.bounds,f) && CGRectGetMidY(frame) >= CGRectGetMinY(f) && CGRectGetMidY(frame) <= CGRectGetMaxY(f))

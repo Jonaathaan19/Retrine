@@ -30,8 +30,9 @@ static NSArray<UILabel *> *labelsIn(UIView *root) {
 // The first accessibility identifier in the row, for the log.
 static NSString *identifierIn(UIView *root) {
     __block NSString *found = nil;
-    SGForEachView(root, ^(UIView *view) {
-        if (!found && view.accessibilityIdentifier.length) found = view.accessibilityIdentifier;
+    SGFirstView(root, ^BOOL(UIView *view) {
+        if (view.accessibilityIdentifier.length) found = view.accessibilityIdentifier;
+        return found != nil;
     });
     return found;
 }

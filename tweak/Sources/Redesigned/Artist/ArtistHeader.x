@@ -119,7 +119,7 @@ static char kLogoBindingKey;
 // The TemplateKit container the header sits in, which scrolls with the page.
 static UIView *containerOf(UIView *header) {
     for (UIView *v = header.superview; v; v = v.superview) {
-        if ([NSStringFromClass(v.class) containsString:@"HeaderContainer"]) return v;
+        if (SGClassNamed(v.class, @"HeaderContainer")) return v;
     }
     return nil;
 }
@@ -491,11 +491,11 @@ static void applyContent(UIView *header, UIView *container, SGRHeaderInfo *info,
 static UIView *keepBar(UIView *header) {
     UIView *foreground = nil;
     for (UIView *sub in header.subviews) {
-        if ([NSStringFromClass(sub.class) containsString:@"HeaderForegroundView"]) foreground = sub;
+        if (SGClassNamed(sub.class, @"HeaderForegroundView")) foreground = sub;
     }
     if (foreground && !objc_getAssociatedObject(header, &kBarKey)) {
         SGForEachView(foreground, ^(UIView *v) {
-            if ([NSStringFromClass(v.class) containsString:@"GradientView"] && !v.layer.mask) v.layer.mask = [CALayer layer];
+            if (SGClassNamed(v.class, @"GradientView") && !v.layer.mask) v.layer.mask = [CALayer layer];
         });
         objc_setAssociatedObject(header, &kBarKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }

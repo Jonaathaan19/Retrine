@@ -105,13 +105,19 @@ static unsigned switchesNow(void) {
 }
 
 static NSNumber *forcedValue(NSString *key, unsigned on) {
+    static NSSet<NSString *> *ads, *upsells;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        ads = [NSSet setWithObjects:adFlags count:sizeof(adFlags) / sizeof(adFlags[0])];
+        upsells = [NSSet setWithObjects:upsellFlags count:sizeof(upsellFlags) / sizeof(upsellFlags[0])];
+    });
     if (on & kAds) {
-        if (listed(key, adFlags, sizeof(adFlags) / sizeof(adFlags[0]))) return @NO;
+        if ([ads containsObject:key]) return @NO;
         NSNumber *value = adValues()[key];
         if (value) return value;
     }
     if ((on & kVideos) && [key isEqualToString:@"ios-feature-search.video_carousel_section_enabled"]) return @NO;
-    return (on & kUpsells) && listed(key, upsellFlags, sizeof(upsellFlags) / sizeof(upsellFlags[0])) ? @NO : nil;
+    return (on & kUpsells) && [upsells containsObject:key] ? @NO : nil;
 }
 
 NSNumber *SGAdBlockForcedFlag(NSString *key) {

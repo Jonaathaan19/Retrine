@@ -1,4 +1,5 @@
 #import "DJArtworkIdentity.h"
+#import "Core/SGViewTree.h"
 #import "DJQueue.h"
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
@@ -144,7 +145,7 @@ static BOOL sgIsVitrineOverlay(UIView *view) {
 }
 
 static BOOL sgIsPlaceholder(UIView *view) {
-    return [NSStringFromClass(view.class) containsString:@"Placeholder"];
+    return SGClassNamed(view.class, @"Placeholder");
 }
 
 // The Spotify cover may be backed by UIImageView.image *or* by a layer with

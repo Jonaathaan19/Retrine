@@ -11,7 +11,7 @@
 
 #pragma mark - views
 
-// The first immediate child whose class name contains marker; no recursive search or cache.
+// The first immediate child whose class name contains the string literal marker.
 UIView *SGRChildNamed(UIView *host, NSString *marker);
 // First nonempty UILabel text, trimmed of whitespace and newlines, depth first including root and hidden labels.
 // nil when no label has text.

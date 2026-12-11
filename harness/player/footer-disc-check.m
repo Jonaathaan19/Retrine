@@ -80,10 +80,16 @@ void SGRPlayerWatchLook(UIView *host) {}
 // The row's other parts, which only the footer unit's layout pass (not run here) reaches.
 #ifndef SGR_PLAYER_ACCENT_CHECK
 UIColor *SGRAccentColor(void) { return nil; }
+UIView *SGFirstView(UIView *view, BOOL (^match)(UIView *)) {
+    if (!view || match(view)) return view;
+    for (UIView *child in view.subviews) {
+        UIView *found = SGFirstView(child, match);
+        if (found) return found;
+    }
+    return nil;
+}
 void SGForEachView(UIView *view, void (^fn)(UIView *)) {
-    if (!view) return;
-    fn(view);
-    for (UIView *v in view.subviews) SGForEachView(v, fn);
+    SGFirstView(view, ^BOOL(UIView *child) { fn(child); return NO; });
 }
 BOOL SGIsRow(UIView *view) { return NO; }
 UIView *SGFindRemembered(UIView *root, const void *key, BOOL (^match)(UIView *view)) { return nil; }

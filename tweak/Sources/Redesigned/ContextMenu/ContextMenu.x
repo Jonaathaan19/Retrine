@@ -157,9 +157,8 @@ static void selectRow(UITableView *table, NSIndexPath *path) {
         [table layoutIfNeeded];
         cell = [table cellForRowAtIndexPath:path];
     }
-    __block UIControl *control = nil;
-    SGForEachView(cell, ^(UIView *view) {
-        if (!control && [view isKindOfClass:UIControl.class] && view.userInteractionEnabled) control = (UIControl *)view;
+    UIControl *control = (UIControl *)SGFirstView(cell, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UIControl.class] && view.userInteractionEnabled;
     });
     // Fired outside the log line: a log type that is off skips its arguments.
     NSString *fired = SGRFireControl(control);
@@ -173,7 +172,7 @@ static NSArray<UIControl *> *modRowsIn(UIView *slot) {
     NSMutableArray<UIControl *> *rows = [NSMutableArray array];
     for (UIView *view in [slot isKindOfClass:UIControl.class] ? @[slot] : slot.subviews) {
         if ([view isKindOfClass:UIControl.class] && SGRContextMenuShows(view) && view.accessibilityLabel.length
-            && [NSStringFromClass(view.class) hasPrefix:@"SG"]) [rows addObject:(UIControl *)view];
+            && SGClassStartsWith(view.class, @"SG")) [rows addObject:(UIControl *)view];
     }
     return rows;
 }

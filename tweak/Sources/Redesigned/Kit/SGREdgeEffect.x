@@ -43,5 +43,7 @@ void SGRHardTopEdge(UIScrollView *scrollView) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    %init;
+    if (@available(iOS 26.0, *)) {
+        %init;
+    }
 }

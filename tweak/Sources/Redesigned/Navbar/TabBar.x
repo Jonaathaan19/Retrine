@@ -85,20 +85,21 @@ static BOOL isHome(UIView *item, UIView *tabBar) {
 
 // A tab of the mod's own, which Navbar.x makes under a class of its own.
 static BOOL isOwnTab(UIView *item) {
-    return [NSStringFromClass(item.class) isEqualToString:@"SGRTabItemView"];
+    return SGClassIs(item.class, @"SGRTabItemView");
 }
 
 @implementation SGRTabItemViews
 - (instancetype)initWithItem:(UIView *)item {
     if (!(self = [super init])) return nil;
-    SGForEachView(item, ^(UIView *v) {
+    SGFirstView(item, ^BOOL(UIView *v) {
         if (!self->_label && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) self->_label = (UILabel *)v;
-        if (self->_icon && self->_sizingIcon) return;
+        if (self->_icon && self->_sizingIcon) return self->_label != nil;
         CGFloat width = v.bounds.size.width;
-        if (width <= 1) return;
-        BOOL encore = [NSStringFromClass(v.class) containsString:@"IconView"];
+        if (width <= 1) return NO;
+        BOOL encore = SGClassNamed(v.class, @"IconView");
         if (!self->_sizingIcon && encore) self->_sizingIcon = v;
         if (!self->_icon && width >= 2 && (encore || [v isKindOfClass:UIImageView.class])) self->_icon = v;
+        return self->_icon && self->_sizingIcon && self->_label;
     });
     return self;
 }
@@ -1191,7 +1192,7 @@ typedef struct {
 // UIKit draws every tab twice, the second time in the accent under the selection's bubble only.
 static BOOL isLitCopy(UIView *view, UIView *host) {
     for (UIView *up = view.superview; up && up != host; up = up.superview) {
-        if ([NSStringFromClass(up.class) containsString:@"SelectedContent"]) return YES;
+        if (SGClassNamed(up.class, @"SelectedContent")) return YES;
     }
     return NO;
 }
@@ -1202,11 +1203,9 @@ static BOOL isMoving(UIView *view) {
 }
 
 static UIImageView *glyphView(UIView *button) {
-    __block UIImageView *glyph = nil;
-    SGForEachView(button, ^(UIView *v) {
-        if (!glyph && [v isKindOfClass:UIImageView.class] && !v.hidden && ((UIImageView *)v).image) glyph = (UIImageView *)v;
+    return (UIImageView *)SGFirstView(button, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIImageView.class] && !v.hidden && ((UIImageView *)v).image;
     });
-    return glyph;
 }
 
 static BOOL isTabButton(UIView *view) {

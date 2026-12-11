@@ -50,14 +50,14 @@ BOOL SGRReadDownload(UIView *source, SGRDownloadState *state, CGFloat *progress)
     // it does while waiting. A value outside the cases leaves the arrow.
     __block UIView *button = nil;
     __block BOOL plain = NO;
-    if (source) SGForEachView(source, ^(UIView *v) {
-        if (button) return;
+    if (source) SGFirstView(source, ^BOOL(UIView *v) {
         NSString *identifier = v.accessibilityIdentifier;
         if ([identifier hasPrefix:kIdentifierPrefix]) button = v;
         else if ([identifier hasPrefix:kPlainIdentifier]) {
             button = v;
             plain = YES;
         }
+        return button != nil;
     });
     if (!button) return NO;
     SGRDownloadState said = SGRDownloadNone;

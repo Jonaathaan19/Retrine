@@ -230,17 +230,18 @@ void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t 
 
 UIView *SGRChildNamed(UIView *host, NSString *marker) {
     for (UIView *sub in host.subviews) {
-        if ([NSStringFromClass(sub.class) containsString:marker]) return sub;
+        if (SGClassNamed(sub.class, marker)) return sub;
     }
     return nil;
 }
 
 NSString *SGRFirstLabelText(UIView *root) {
     __block NSString *found = nil;
-    SGForEachView(root, ^(UIView *view) {
-        if (found || ![view isKindOfClass:UILabel.class]) return;
+    SGFirstView(root, ^BOOL(UIView *view) {
+        if (![view isKindOfClass:UILabel.class]) return NO;
         NSString *text = [((UILabel *)view).text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (text.length) found = text;
+        return found != nil;
     });
     return found;
 }
@@ -263,12 +264,13 @@ UILabel *SGRLargeTitleIn(UIView *host, const void *key) {
 UIImageView *SGRHeaderArtworkIn(UIView *root) {
     static const CGFloat minimumArtworkWidth = 80;
     __block UIImageView *found = nil, *empty = nil;
-    SGForEachView(root, ^(UIView *v) {
-        if (found || ![v isKindOfClass:UIImageView.class] || [v conformsToProtocol:@protocol(SGAlbumCoverPresentation)]) return;
+    SGFirstView(root, ^BOOL(UIView *v) {
+        if (![v isKindOfClass:UIImageView.class] || [v conformsToProtocol:@protocol(SGAlbumCoverPresentation)]) return NO;
         UIImageView *image = (UIImageView *)v;
-        if (image.bounds.size.width < minimumArtworkWidth) return;
+        if (image.bounds.size.width < minimumArtworkWidth) return NO;
         if (image.image) found = image;
         else if (!empty) empty = image;
+        return found != nil;
     });
     return found ?: empty;
 }
@@ -621,22 +623,6 @@ BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) {
     return kept;
 }
 
-// An identifier ending in * matches by prefix, for Spotify's ids that carry an entity after a dash.
-static BOOL identifierMatches(NSString *identifier, NSString *wanted) {
-    if (!identifier) return NO;
-    if ([wanted hasSuffix:@"*"]) return [identifier hasPrefix:[wanted substringToIndex:wanted.length - 1]];
-    return [identifier isEqualToString:wanted];
-}
-
-static UIView *findIdentifier(UIView *view, NSString *identifier) {
-    if (identifierMatches(view.accessibilityIdentifier, identifier)) return view;
-    for (UIView *sub in view.subviews) {
-        UIView *found = findIdentifier(sub, identifier);
-        if (found) return found;
-    }
-    return nil;
-}
-
 BOOL SGRIsAvatar(UIView *view) {
     static Class faceClass;
     if (!faceClass) faceClass = NSClassFromString(@"_TtC29ListeningActivity_ElementsKit21AdaptiveFaceContainer");
@@ -646,8 +632,11 @@ BOOL SGRIsAvatar(UIView *view) {
 
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) {
     if (!root || !identifier.length) return nil;
-    if (!cacheKey) return findIdentifier(root, identifier);
-    return SGFindRemembered(root, cacheKey, ^BOOL(UIView *v) { return identifierMatches(v.accessibilityIdentifier, identifier); });
+    NSString *prefix = [identifier hasSuffix:@"*"] ? [identifier substringToIndex:identifier.length - 1] : nil;
+    BOOL (^match)(UIView *) = ^BOOL(UIView *v) {
+        return prefix ? [v.accessibilityIdentifier hasPrefix:prefix] : [v.accessibilityIdentifier isEqualToString:identifier];
+    };
+    return cacheKey ? SGFindRemembered(root, cacheKey, match) : SGFirstView(root, match);
 }
 
 @implementation SGRShadowPlate {
@@ -787,9 +776,8 @@ void SGRClearCellPaint(UIView *cell) {
 // it registered, and through accessibility for an Encore control that reads its touches from a gesture
 // recognizer instead -- which is every one of Spotify's own Swift controls.
 static UIControl *firstControlIn(UIView *source) {
-    __block UIControl *control = nil;
-    SGForEachView(source, ^(UIView *v) {
-        if (!control && [v isKindOfClass:UIControl.class]) control = (UIControl *)v;
+    UIControl *control = (UIControl *)SGFirstView(source, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIControl.class];
     });
     return control;
 }

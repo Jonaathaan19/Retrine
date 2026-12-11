@@ -88,39 +88,58 @@ BOOL SGIsRow(UIView *view) {
     return [view isKindOfClass:UIStackView.class] && view.bounds.size.width > 200 && ((UIStackView *)view).arrangedSubviews.count >= 2;
 }
 
-// Depth first, as SGForEachView walks, stopping at the first view `match` accepts.
-static UIView *firstMatch(UIView *view, BOOL (^match)(UIView *view)) {
+UIView *SGFirstView(UIView *view, BOOL (^match)(UIView *view)) {
+    if (!view) return nil;
     if (match(view)) return view;
     for (UIView *sub in view.subviews) {
-        UIView *found = firstMatch(sub, match);
+        UIView *found = SGFirstView(sub, match);
         if (found) return found;
     }
     return nil;
 }
 
 UIStackView *SGRowIn(UIView *host) {
-    return (UIStackView *)firstMatch(host, ^BOOL(UIView *v) { return SGIsRow(v); });
+    return (UIStackView *)SGFirstView(host, ^BOOL(UIView *v) { return SGIsRow(v); });
 }
 
-BOOL SGClassNamed(Class cls, NSString *marker) {
+typedef NS_ENUM(NSUInteger, SGNameTest) { SGContains, SGEndsWith, SGEquals, SGStartsWith, SGNameTestCount };
+
+static BOOL classAnswer(Class cls, NSString *marker, SGNameTest test) {
     if (!cls || !marker) return NO;
-    // Markers are literals, so the outer level goes by the pointer and never hashes the string.
-    static NSMapTable<NSString *, NSMutableDictionary *> *cache;
+    static CFMutableDictionaryRef caches[SGNameTestCount];
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    const void *key = (__bridge const void *)marker, *type = (__bridge const void *)cls;
     os_unfair_lock_lock(&lock);
-    if (!cache) cache = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsOpaqueMemory | NSPointerFunctionsOpaquePersonality
-                                              valueOptions:NSPointerFunctionsStrongMemory];
-    NSMutableDictionary *answers = [cache objectForKey:marker];
-    if (!answers) [cache setObject:(answers = [NSMutableDictionary dictionary]) forKey:marker];
-    NSNumber *answer = answers[(id<NSCopying>)cls];
-    if (!answer) answers[(id<NSCopying>)cls] = answer = @([NSStringFromClass(cls) containsString:marker]);
-    BOOL matches = answer.boolValue;
+    CFMutableDictionaryRef cache = caches[test];
+    if (!cache) caches[test] = cache = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    CFMutableDictionaryRef answers = (CFMutableDictionaryRef)CFDictionaryGetValue(cache, key);
+    if (!answers) {
+        answers = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+        CFDictionarySetValue(cache, key, answers);
+        CFRelease(answers);
+    }
+    const void *answer = CFDictionaryGetValue(answers, type);
+    os_unfair_lock_unlock(&lock);
+    if (answer) return answer == kCFBooleanTrue;
+
+    // Class realization and string operations may run arbitrary ObjC code; never hold the lock for them.
+    NSString *name = NSStringFromClass(cls);
+    BOOL matches = test == SGContains ? [name containsString:marker] :
+                   test == SGEndsWith ? [name hasSuffix:marker] :
+                   test == SGEquals ? [name isEqualToString:marker] : [name hasPrefix:marker];
+    os_unfair_lock_lock(&lock);
+    CFDictionarySetValue(answers, type, matches ? kCFBooleanTrue : kCFBooleanFalse);
     os_unfair_lock_unlock(&lock);
     return matches;
 }
 
+BOOL SGClassNamed(Class cls, NSString *marker) { return classAnswer(cls, marker, SGContains); }
+BOOL SGClassEndsWith(Class cls, NSString *suffix) { return classAnswer(cls, suffix, SGEndsWith); }
+BOOL SGClassIs(Class cls, NSString *name) { return classAnswer(cls, name, SGEquals); }
+BOOL SGClassStartsWith(Class cls, NSString *prefix) { return classAnswer(cls, prefix, SGStartsWith); }
+
 BOOL SGHasClass(UIView *root, NSString *marker) {
-    return firstMatch(root, ^BOOL(UIView *v) { return SGClassNamed(v.class, marker); }) != nil;
+    return SGFirstView(root, ^BOOL(UIView *v) { return SGClassNamed(v.class, marker); }) != nil;
 }
 
 @interface SGWeakBox : NSObject
@@ -135,7 +154,7 @@ UIView *SGFindRemembered(UIView *root, const void *key, BOOL (^match)(UIView *vi
     SGWeakBox *box = objc_getAssociatedObject(root, key);
     UIView *cached = box.value;
     if (cached && match(cached) && [cached isDescendantOfView:root]) return cached;
-    UIView *found = firstMatch(root, match);
+    UIView *found = SGFirstView(root, match);
     if (!found) return nil;
     if (!box) {
         box = [SGWeakBox new];

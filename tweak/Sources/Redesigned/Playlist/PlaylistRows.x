@@ -130,7 +130,7 @@ static void applyHairline(UIView *row, CGFloat leading, BOOL rtl) {
 // class of the row kit that is told by its name. Kept on the row, as the lookups by identifier are.
 static UIView *artHolderIn(UIView *row) {
     return SGFindRemembered(row, &kArtHolderKey, ^BOOL(UIView *view) {
-        return [NSStringFromClass(view.class) hasSuffix:@"ImageViewHolder"];
+        return SGClassEndsWith(view.class, @"ImageViewHolder");
     });
 }
 

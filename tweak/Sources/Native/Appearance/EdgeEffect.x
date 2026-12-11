@@ -33,5 +33,7 @@ static void soften(UIScrollView *scrollView) {
 
 %ctor {
     if (!SGNativeUI()) return;
-    %init;
+    if (@available(iOS 26.0, *)) {
+        %init;
+    }
 }

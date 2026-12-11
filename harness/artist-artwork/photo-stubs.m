@@ -90,6 +90,7 @@ CGFloat SGMotionPixels(void) { return 720; }
 void SGMotionArtistLogo(NSString *name, CGFloat pixels, void (^done)(UIImage *logo)) {}
 
 // Redesigned/Kit/SGRRestyle.m and SGRActionRow.m: the lookups, as the header check has them.
+BOOL SGClassNamed(Class cls, NSString *marker) { return [NSStringFromClass(cls) containsString:marker]; }
 void SGForEachView(UIView *view, void (^visit)(UIView *)) {
     if (!view) return;
     visit(view);

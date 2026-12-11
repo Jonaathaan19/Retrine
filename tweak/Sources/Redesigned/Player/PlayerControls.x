@@ -301,7 +301,7 @@ static void spreadSkips(UIView *host, UIStackView *row, BOOL endsEmpty) {
 
 static BOOL spinnerShowing(UIButton *button) {
     for (UIView *sub in button.subviews) {
-        if (!sub.hidden && sub.alpha > 0.01 && [NSStringFromClass(sub.class) containsString:@"SpinnerView"]) return YES;
+        if (!sub.hidden && sub.alpha > 0.01 && SGClassNamed(sub.class, @"SpinnerView")) return YES;
     }
     return NO;
 }

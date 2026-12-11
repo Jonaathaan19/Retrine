@@ -2,6 +2,8 @@
 #import <UIKit/UIKit.h>
 
 void SGForEachView(UIView *view, void (^fn)(UIView *));
+// First depth-first match, including the root. No later sibling is visited.
+UIView *SGFirstView(UIView *root, BOOL (^match)(UIView *view));
 // First table in depth-first order, testing the view before the cutoff. A limit of 5
 // descends from depths 0...5 and can therefore match a table at depth 6.
 UITableView *SGTableIn(UIView *view, NSInteger remainingDepth);
@@ -14,9 +16,13 @@ BOOL SGShownUnder(UIView *view, UIView *root);
 BOOL SGIsRow(UIView *view);
 // The first row (SGIsRow) under `host`.
 UIStackView *SGRowIn(UIView *host);
-// Whether `cls`'s name contains `marker`, worked out once per class and marker. `marker`
-// must be a string literal: answers are kept by its address.
+// Whether `cls`'s name contains `marker`, cached per class and marker on any thread.
+// `marker` must be a string literal: answers are kept by its address.
 BOOL SGClassNamed(Class cls, NSString *marker);
+// Same literal-marker and threading contract as SGClassNamed.
+BOOL SGClassEndsWith(Class cls, NSString *suffix);
+BOOL SGClassIs(Class cls, NSString *name);
+BOOL SGClassStartsWith(Class cls, NSString *prefix);
 // Resolve once at the hook site. Only a unique replacement for the file discriminator qualifies.
 Class SGFileprivateViewClass(const char *exactName, Class base);
 // Whether any view under `root` has `marker` in its class name.

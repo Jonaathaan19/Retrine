@@ -88,7 +88,7 @@ static void actionGlass(UIView *cell, UIView *thumb) {
     if (pane.layer.cornerRadius != thumb.layer.cornerRadius) SGShapeGlass(pane, thumb.layer.cornerRadius, NO);
     for (UIView *v in thumb.subviews) {
         if (v != pane && CGSizeEqualToSize(v.bounds.size, thumb.bounds.size) &&
-            ([v isMemberOfClass:UIView.class] || [NSStringFromClass(v.class) hasSuffix:@"EncoreImageView"])) actionFill(saved, v, YES);
+            ([v isMemberOfClass:UIView.class] || SGClassEndsWith(v.class, @"EncoreImageView"))) actionFill(saved, v, YES);
     }
 }
 

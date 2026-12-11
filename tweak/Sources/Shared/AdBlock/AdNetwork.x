@@ -725,9 +725,10 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
 // go out without the question, and the server always answers in full; on 9.2 the attributes and remote
 // config that replaced customize do too.
 static NSURLRequest *unconditional(NSURLRequest *request) {
-    NSString *host = request.URL.host.lowercaseString ?: @"", *path = request.URL.path.lowercaseString ?: @"";
-    if (!(has(host, @"spotify") || has(host, @"spclient"))
-        || !(isBootstrap(path) || isCustomize(path) || (premiumSplit && isSplitConfig(path)))) return nil;
+    NSString *host = request.URL.host.lowercaseString ?: @"";
+    if (!(has(host, @"spotify") || has(host, @"spclient"))) return nil;
+    NSString *path = request.URL.path.lowercaseString ?: @"";
+    if (!(isBootstrap(path) || isCustomize(path) || (premiumSplit && isSplitConfig(path)))) return nil;
     if (![request valueForHTTPHeaderField:@"If-None-Match"] && ![request valueForHTTPHeaderField:@"If-Modified-Since"]) return nil;
     NSMutableURLRequest *plain = [request mutableCopy];
     [plain setValue:nil forHTTPHeaderField:@"If-None-Match"];

@@ -1203,8 +1203,9 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
 - (void)takeShadowFrom:(UIView *)cover {
     if (_shadow.shadowOpacity > 0) return;
     __block CALayer *found = nil;
-    SGForEachView(cover, ^(UIView *v) {
-        if (!found && v.layer.shadowOpacity > 0) found = v.layer;
+    SGFirstView(cover, ^BOOL(UIView *v) {
+        if (v.layer.shadowOpacity > 0) found = v.layer;
+        return found != nil;
     });
     if (!found) return;
     [CATransaction begin];
@@ -1364,10 +1365,11 @@ static NSString *trimmed(NSString *text) {
 // The first label under `root` with more than a letter in it: the facepile's initials are labels of their own.
 static NSString *firstText(UIView *root) {
     __block NSString *found = nil;
-    SGForEachView(root, ^(UIView *v) {
-        if (found || ![v isKindOfClass:UILabel.class]) return;
+    SGFirstView(root, ^BOOL(UIView *v) {
+        if (![v isKindOfClass:UILabel.class]) return NO;
         NSString *text = trimmed(((UILabel *)v).text);
         if (text.length > 1) found = text;
+        return found != nil;
     });
     return found;
 }
@@ -1563,7 +1565,7 @@ static void applyWash(UIView *page) {
         if (![name containsString:@"HeaderView"] && ![name containsString:@"HeaderNavigationBar"]) continue;
         BOOL wash = ![name containsString:@"NavigationBar"];
         for (UIView *v in sub.subviews) {
-            if (![NSStringFromClass(v.class) containsString:@"GradientView"]) continue;
+            if (!SGClassNamed(v.class, @"GradientView")) continue;
             if (wash) {
                 UIColor *color = washColorOf(v);
                 static BOOL logged;

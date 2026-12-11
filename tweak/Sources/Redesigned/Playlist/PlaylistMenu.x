@@ -72,8 +72,9 @@ static NSString *pillGlyph(UIView *pill) {
     static Class iconClass;
     if (!iconClass) iconClass = NSClassFromString(@"SPTEncoreIconView");
     __block NSString *name = nil;
-    SGForEachView(pill, ^(UIView *v) {
-        if (!name && iconClass && [v isKindOfClass:iconClass]) name = glyphName(v);
+    SGFirstView(pill, ^BOOL(UIView *v) {
+        if (iconClass && [v isKindOfClass:iconClass]) name = glyphName(v);
+        return name != nil;
     });
     return name;
 }

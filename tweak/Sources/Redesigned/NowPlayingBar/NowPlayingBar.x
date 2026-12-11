@@ -183,8 +183,7 @@ CGRect SGRNowPlayingArtworkFrameIn(UIView *host, CGFloat *radius) {
 
 // The Jam strip. The height keeps out a view of the same module that can hold the track card too.
 static BOOL isStrip(UIView *view) {
-    NSString *name = NSStringFromClass(view.class);
-    return view.bounds.size.height <= 60 && [name containsString:@"AttachmentsImpl"] && [name containsString:@"Hat"];
+    return view.bounds.size.height <= 60 && SGClassNamed(view.class, @"AttachmentsImpl") && SGClassNamed(view.class, @"Hat");
 }
 
 static BOOL inStrip(UIView *view, UIView *root) {
@@ -193,21 +192,26 @@ static BOOL inStrip(UIView *view, UIView *root) {
 }
 
 static UIView *stripIn(UIView *root) {
-    __block UIView *strip = nil;
-    SGForEachView(root, ^(UIView *v) { if (!strip && isStrip(v)) strip = v; });
-    return strip;
+    return SGFirstView(root, ^BOOL(UIView *v) { return isStrip(v); });
+}
+
+static BOOL eachOutsideStrip(UIView *view, UIView *root, BOOL (^visit)(UIView *)) {
+    if (view != root && isStrip(view)) return NO;
+    if (visit(view)) return YES;
+    for (UIView *child in view.subviews) if (eachOutsideStrip(child, root, visit)) return YES;
+    return NO;
 }
 
 // What holds the track on the bar: the title and artist block, else the artwork (a 36 to 48pt square that
 // is not a button), never anything in the strip. Nil when neither is there.
 static UIView *trackMarker(UIView *bar) {
     __block UIView *info = nil, *artwork = nil;
-    SGForEachView(bar, ^(UIView *v) {
-        if (info || inStrip(v, bar)) return;
-        if ([NSStringFromClass(v.class) containsString:@"InformationContainer"]) info = v;
+    eachOutsideStrip(bar, bar, ^BOOL(UIView *v) {
+        if (SGClassNamed(v.class, @"InformationContainer")) info = v;
         CGSize size = v.bounds.size;
         BOOL square = size.width >= 36 && size.width <= 48 && fabs(size.width - size.height) < 1;
         if (!artwork && square && ![v isKindOfClass:UIControl.class]) artwork = v;
+        return info != nil;
     });
     return info ?: artwork;
 }
@@ -239,13 +243,14 @@ static UIView *chooseCard(UIView *bar, UIView *marker) {
 // Fallback when nothing is painted: the box around artwork, text and the small buttons.
 static CGRect contentBounds(UIView *bar, UIView *target) {
     __block CGRect box = CGRectNull;
-    SGForEachView(bar, ^(UIView *v) {
-        if (v.hidden || v.alpha == 0 || inStrip(v, bar)) return;
+    eachOutsideStrip(bar, bar, ^BOOL(UIView *v) {
+        if (v.hidden || v.alpha == 0) return NO;
         CGFloat width = v.bounds.size.width;
         BOOL content = ([v isKindOfClass:UIImageView.class] && width >= 20 && width <= 120)
             || [v isKindOfClass:UILabel.class]
             || ([v isKindOfClass:UIControl.class] && width <= 100);
         if (content) box = CGRectUnion(box, SGFrameIn(v, target));
+        return NO;
     });
     return CGRectIsNull(box) ? box : CGRectInset(box, -10, -8);
 }
@@ -283,11 +288,9 @@ static BOOL isTextOrControl(UIView *view) {
 // Whether `view` holds text or a control, or sits under one, or under the title block (trackMarker), below `card`.
 static BOOL touchesTextOrControl(UIView *view, UIView *card) {
     for (UIView *u = view.superview; u && u != card; u = u.superview) {
-        if (isTextOrControl(u) || [NSStringFromClass(u.class) containsString:@"InformationContainer"]) return YES;
+        if (isTextOrControl(u) || SGClassNamed(u.class, @"InformationContainer")) return YES;
     }
-    __block BOOL holds = NO;
-    SGForEachView(view, ^(UIView *v) { if (isTextOrControl(v)) holds = YES; });
-    return holds;
+    return SGFirstView(view, ^BOOL(UIView *v) { return isTextOrControl(v); }) != nil;
 }
 
 static UIView *videoCoverIn(UIView *card) {
@@ -337,12 +340,11 @@ static void restyleCardContent(UIView *card) {
     // The video is looked for again on every pass, and only while there is no square cover.
     __block UIView *shownArtwork = nil;
     __block BOOL squareCover = NO;
-    SGForEachView(card, ^(UIView *v) {
-        if (inStrip(v, card)) return;
+    eachOutsideStrip(card, card, ^BOOL(UIView *v) {
         CGSize size = v.bounds.size;
         // 40 pt on the phone's card, 60 pt on the iPad's capsule (the iPad's bar, 9.1.90).
         BOOL square = size.width >= 36 && size.width <= (sg_capsule ? kCapsuleArtworkMax : kCardArtworkMax) && fabs(size.width - size.height) < 1;
-        if (!square || v.layer.cornerRadius <= 0) return;
+        if (!square || v.layer.cornerRadius <= 0) return NO;
         // A hidden cover is still shaped for when it shows again, but only a shown one is the cover the bar shows.
         BOOL shown = SGShownUnder(v, card);
         if (shown) squareCover = YES;
@@ -350,12 +352,12 @@ static void restyleCardContent(UIView *card) {
         CGFloat radius = artworkRadius(size.width, card.bounds.size.height);
         if (v.layer.cornerRadius == radius) {
             if (!shownArtwork && shown) shownArtwork = v;
-            return;
+            return NO;
         }
         // Round already, and not by this file: Spotify's own round cover is left as it is.
         if (!objc_getAssociatedObject(v, &kRoundedKey) && v.layer.cornerRadius >= size.width / 2) {
             if (!shownArtwork && shown) shownArtwork = v;
-            return;
+            return NO;
         }
         UIView *outer = v;
         for (UIView *u = v; u && u != card && CGSizeEqualToSize(u.bounds.size, size); u = u.superview) {
@@ -365,6 +367,7 @@ static void restyleCardContent(UIView *card) {
             outer = u;
         }
         if (shown) shownArtwork = outer;
+        return NO;
     });
     SGRAnimatedCovers *arbiter = SGRExtraCovers();
     UIView *video = squareCover ? nil : videoCoverIn(card);
@@ -382,9 +385,10 @@ static void restyleCardContent(UIView *card) {
     __block UIView *progress = sg_progress;
     if (![progress isDescendantOfView:card]) {
         progress = nil;
-        SGForEachView(card, ^(UIView *v) {
+        eachOutsideStrip(card, card, ^BOOL(UIView *v) {
             CGRect f = v.frame;
-            if (!progress && !inStrip(v, card) && f.size.height <= 3 && f.size.width >= 200 && v.superview.bounds.size.height >= 40) progress = v;
+            if (f.size.height <= 3 && f.size.width >= 200 && v.superview.bounds.size.height >= 40) progress = v;
+            return progress != nil;
         });
         sg_progress = progress;
     }
@@ -1283,9 +1287,8 @@ static void placeText(UIView *page) {
     [sg_dirtyPages removeObject:page];
     // The cell lays itself out before its content view places Spotify's text, so the text is placed first.
     [page layoutIfNeeded];
-    __block UIView *unit = nil;
-    SGForEachView(page, ^(UIView *v) {
-        if (!unit && isBarInfoUnit(v)) unit = v;
+    UIView *unit = SGFirstView(page, ^BOOL(UIView *v) {
+        return isBarInfoUnit(v);
     });
     // Spotify lays a page out two ways. With a device line under it, the unit's first marquee is "title • artists"
     // and a later one, hidden, holds the artists alone. Without one, the first is the title and the next one in
