@@ -47,6 +47,20 @@ static void playerShortSink(AVAudioPlayerNode *self, SEL cmd, AVAudioPCMBuffer *
             if (completion) completion();
         }];
 }
+static float captured[254];
+static void captureAndMute(const AudioStreamBasicDescription *format, AudioBufferList *data, UInt32 frames) {
+    assert(format->mChannelsPerFrame == 2 && frames == 127);
+    unsigned count = 0;
+    for (UInt32 b = 0; b < data->mNumberBuffers; ++b) {
+        float *samples = data->mBuffers[b].mData;
+        for (UInt32 i = 0; i < frames * data->mBuffers[b].mNumberChannels; ++i) {
+            assert(count < 254);
+            captured[count++] = samples[i];
+            samples[i] = 0;
+        }
+    }
+    assert(count == 254);
+}
 static void scale(const AudioStreamBasicDescription *format, AudioBufferList *data, UInt32 frames) {
     for (UInt32 b = 0; b < data->mNumberBuffers; ++b) {
         float *samples = data->mBuffers[b].mData;
@@ -76,8 +90,9 @@ static CMSampleBufferRef sample(AVAudioPCMBuffer *pcm) {
     CMSetAttachment(result, CFSTR("probe-test"), CFSTR("preserved"), kCMAttachmentMode_ShouldPropagate);
     CFRelease(format); return result;
 }
-int main(void) { @autoreleasepool {
-    SAPDiagnosticsSetEnabled(true);
+int main(int argc, char **argv) { @autoreleasepool {
+    bool diagnostic = argc == 1 || atoi(argv[1]);
+    SAPDiagnosticsSetEnabled(diagnostic);
 
     method_setImplementation(class_getInstanceMethod(AVSampleBufferAudioRenderer.class, @selector(enqueueSampleBuffer:)), (IMP)sampleSink);
     method_setImplementation(class_getInstanceMethod(AVAudioPlayerNode.class, @selector(scheduleBuffer:atTime:options:completionCallbackType:completionHandler:)), (IMP)playerSink);
@@ -88,16 +103,18 @@ int main(void) { @autoreleasepool {
         AVAudioPCMBuffer *buffer = pcm(layout);
         CMSampleBufferRef input = sample(buffer); lastOriginal = input;
         expected = 0.5f; [renderer enqueueSampleBuffer:input];
-        assert(SpotifyAudioProbeMuteForSeconds(2));
+        SAPSnapshot active; SpotifyAudioProbeReadSnapshot(&active);
+        assert(active.pcmConfirmed && active.unitAddress == (uintptr_t)(__bridge void *)renderer);
+        assert(active.sampleRate == 48000 && active.channels == 2 && active.lastCallbackAgeSeconds >= 0);
+        assert(active.formatFlags == buffer.format.streamDescription->mFormatFlags);
+        memset(captured, 0, sizeof(captured));
+        SpotifyAudioProbeSetObserver(captureAndMute);
         expected = 0; [renderer enqueueSampleBuffer:input];
-        SpotifyAudioProbeMuteForSeconds(0);
+        for (unsigned i = 0; i < 254; ++i) assert(captured[i] == 0.5f);
+        SpotifyAudioProbeSetObserver(NULL);
         expected = 0.5f; [renderer enqueueSampleBuffer:input]; // original wasn't altered
         SpotifyAudioProbeSetObserver(scale); expected = 0.25f;
-        SAPCaptureFormat capture; assert(SpotifyAudioProbeBeginCapture(&capture));
         [renderer enqueueSampleBuffer:input];
-        SpotifyAudioProbeEndCapture();
-        float output[254]; assert(SpotifyAudioProbeReadCapture(output, sizeof(output)) == sizeof(output));
-        for (unsigned i = 0; i < 254; ++i) assert(output[i] == 0.25f);
         SpotifyAudioProbeSetObserver(NULL); CFRelease(input);
     }
     AVAudioPlayerNode *player = [AVAudioPlayerNode new]; originalPlayer = pcm(NO);
@@ -119,7 +136,9 @@ int main(void) { @autoreleasepool {
     SpotifyAudioProbeSetObserver(NULL);
     CFRelease(encodedSample); CFRelease(encoded); CFRelease(compressedFormat);
     SAPSnapshot s; SpotifyAudioProbeReadSnapshot(&s);
-    assert(s.objcHooks == 5 && s.sampleBufferCalls == 9 && s.playerBufferCalls == 2 && s.callbacks == 10);
-    assert(sinkCalls == 11 && s.compressedBuffers == 1 && completions == 2 && s.extractionErrors == 0);
-    printf("PASS: actual Objective-C method interception; CoreMedia interleaved/planar PCM; passthrough identity; independent mutable copies; unchanged originals; metadata/timing; WAV capture; nested scheduling and completions. AV hooks=%u calls=%llu/%llu\n", s.objcHooks, s.sampleBufferCalls, s.playerBufferCalls);
+    assert(s.pcmConfirmed && s.unitAddress == (uintptr_t)(__bridge void *)player);
+    assert(s.objcHooks == 5 && s.sampleBufferCalls == 9 * diagnostic && s.playerBufferCalls == 2 * diagnostic && s.callbacks == 10 * diagnostic);
+    assert(s.frames == 127 * 10 * diagnostic && s.pcmBytes == 127 * 8 * 10 * diagnostic);
+    assert(sinkCalls == 11 && s.compressedBuffers == diagnostic && completions == 2 && s.extractionErrors == 0);
+    printf("PASS: PCM confirmation, passthrough, independent copies, observer capture/mute, nested scheduling. AV hooks=%u calls=%llu/%llu\n", s.objcHooks, s.sampleBufferCalls, s.playerBufferCalls);
 } }

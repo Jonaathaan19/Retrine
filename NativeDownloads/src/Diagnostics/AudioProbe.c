@@ -133,7 +133,7 @@ static bool formatSupported(const AudioStreamBasicDescription *format) {
     bool floating = format->mFormatFlags & kAudioFormatFlagIsFloat;
     bool integer = format->mFormatFlags & kAudioFormatFlagIsSignedInteger;
     unsigned bits = format->mBitsPerChannel;
-    if (!((floating && bits == 32) || (integer && (bits == 16 || bits == 32)))) return false;
+    if (floating == integer || (bits != 32 && !(integer && bits == 16))) return false;
     unsigned channels = (format->mFormatFlags & kAudioFormatFlagIsNonInterleaved) ? 1 : format->mChannelsPerFrame;
     return (uint64_t)channels * (bits / 8) == format->mBytesPerFrame;
 }
@@ -165,23 +165,23 @@ static uint32_t peak(const AudioBufferList *data, const AudioStreamBasicDescript
     return (uint32_t)(fmin(maximum, 1.0) * 1000000.0);
 }
 
+static bool noteActivity(SAPContext *context) {
+    atomic_store_explicit(&context->lastTick, mach_absolute_time(), memory_order_relaxed);
+    return atomic_load_explicit(&context->receivedPCM, memory_order_relaxed);
+}
+
 static void processPCM(SAPContext *context, const AudioStreamBasicDescription *format,
-                       AudioBufferList *data, UInt32 frames, bool writable) {
-    bool diagnostic=SAPDiagnosticsEnabled();
-    uint64_t now = mach_absolute_time();
-    atomic_store_explicit(&context->lastTick, now, memory_order_relaxed);
+                       AudioBufferList *data, UInt32 frames, bool writable, bool diagnostic) {
+    bool confirmed = noteActivity(context);
     if (!data || !format || format->mFormatID != kAudioFormatLinearPCM) return;
-    if(frames && data->mNumberBuffers && data->mBuffers[0].mData && data->mBuffers[0].mDataByteSize)
-        atomic_store_explicit(&context->receivedPCM,true,memory_order_relaxed);
-    SAPPCMObserver callback = atomic_load_explicit(&observer, memory_order_acquire);
-    // Keep timestamp/source availability for source selection.
-    // Idle playback does not scan samples, count bytes or copy audio.
-    if(!diagnostic && !callback)return;
-    uint64_t bytes = 0;
-    for (UInt32 i = 0; i < data->mNumberBuffers; ++i) {
-        if (data->mBuffers[i].mData) bytes += availableBytes(&data->mBuffers[i], format, frames);
-    }
-    if(diagnostic) {
+    if (!confirmed && frames && data->mNumberBuffers && data->mBuffers[0].mData && data->mBuffers[0].mDataByteSize)
+        atomic_store_explicit(&context->receivedPCM, true, memory_order_relaxed);
+    SAPPCMObserver callback = writable ? atomic_load_explicit(&observer, memory_order_acquire) : NULL;
+    if (diagnostic) {
+        uint64_t bytes = 0;
+        for (UInt32 i = 0; i < data->mNumberBuffers; ++i) {
+            if (data->mBuffers[i].mData) bytes += availableBytes(&data->mBuffers[i], format, frames);
+        }
         atomic_fetch_add_explicit(&context->frames, frames, memory_order_relaxed);
         atomic_store_explicit(&context->lastFrames, frames, memory_order_relaxed);
         atomic_fetch_add_explicit(&context->bytes, bytes, memory_order_relaxed);
@@ -191,19 +191,20 @@ static void processPCM(SAPContext *context, const AudioStreamBasicDescription *f
         atomic_store_explicit(&context->peak, level, memory_order_relaxed);
         if (level) atomic_fetch_add_explicit(&context->nonzero, 1, memory_order_relaxed);
     }
-    if (writable && callback) callback(format, data, frames);
+    if (callback) callback(format, data, frames);
 }
 
 static OSStatus render(void *refcon, AudioUnitRenderActionFlags *flags,
                        const AudioTimeStamp *time, UInt32 bus, UInt32 frames, AudioBufferList *data) {
     SAPContext *context = refcon;
     OSStatus status = context->original.inputProc(context->original.inputProcRefCon, flags, time, bus, frames, data);
-    if(SAPDiagnosticsEnabled())atomic_fetch_add_explicit(&context->callbacks, 1, memory_order_relaxed);
+    bool diagnostic = SAPDiagnosticsEnabled();
+    if (diagnostic) atomic_fetch_add_explicit(&context->callbacks, 1, memory_order_relaxed);
     if (status != noErr) {
-        if(SAPDiagnosticsEnabled())atomic_fetch_add_explicit(&context->errors, 1, memory_order_relaxed);
+        if (diagnostic) atomic_fetch_add_explicit(&context->errors, 1, memory_order_relaxed);
         return status;
     }
-    processPCM(context, atomic_load_explicit(&context->format, memory_order_acquire), data, frames, true);
+    processPCM(context, atomic_load_explicit(&context->format, memory_order_acquire), data, frames, true, diagnostic);
     return status;
 }
 
@@ -219,10 +220,9 @@ void SAPNoteScheduledBuffer(bool sampleBuffer, uint32_t formatID) {
 }
 void SAPNoteExtractionError(void) { atomic_fetch_add(&extractionErrors, 1); }
 
-void SAPProcessExternal(const void *identity, const char *path,
-                        const AudioStreamBasicDescription *format,
-                        AudioBufferList *data, UInt32 frames, bool writable) {
-    if (!identity || !format || format->mFormatID != kAudioFormatLinearPCM) return;
+static SAPContext *externalContext(const void *identity, const char *path,
+                                   const AudioStreamBasicDescription *format) {
+    if (!identity || !format || format->mFormatID != kAudioFormatLinearPCM) return NULL;
     SAPContext *context = NULL;
     unsigned count = atomic_load_explicit(&contextCount, memory_order_acquire);
     // Bounded fixed registry; no lock, allocation or file I/O in steady state.
@@ -255,10 +255,23 @@ void SAPProcessExternal(const void *identity, const char *path,
         if (!context) atomic_store(&exhausted, true);
         pthread_mutex_unlock(&setupLock);
     }
-    if (context) {
-        if(SAPDiagnosticsEnabled())atomic_fetch_add(&context->callbacks, 1);
-        processPCM(context, format, data, frames, writable);
-    }
+    return context;
+}
+
+void SAPNoteExternalPCM(const void *identity, const char *path, const AudioStreamBasicDescription *format) {
+    SAPContext *context = externalContext(identity, path, format);
+    if (context && !noteActivity(context))
+        atomic_store_explicit(&context->receivedPCM, true, memory_order_relaxed);
+}
+
+void SAPProcessExternal(const void *identity, const char *path,
+                        const AudioStreamBasicDescription *format,
+                        AudioBufferList *data, UInt32 frames, bool writable) {
+    SAPContext *context = externalContext(identity, path, format);
+    if (!context) return;
+    bool diagnostic = SAPDiagnosticsEnabled();
+    if (diagnostic) atomic_fetch_add(&context->callbacks, 1);
+    processPCM(context, format, data, frames, writable, diagnostic);
 }
 
 // These five exports replace only Spotify's selected import bindings. Calls

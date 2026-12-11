@@ -1,12 +1,16 @@
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import "AudioProbe.h"
+#import "Diagnostics.h"
 #import "NativeAdmission.h"
+
+extern void SAPNoteExternalPCM(const void *identity, const char *path, const AudioStreamBasicDescription *format);
 
 // These hooks run when the app schedules audio. They do not install a timer,
 // traverse view trees, or swizzle generic NSObject/UIView methods.
 static IMP enqueueOriginal, scheduleOriginal[4];
 static _Thread_local unsigned enqueueDepth, scheduleDepth;
+enum { MaxSampleBuffers = 32 };
 
 static CMSampleBufferRef copySample(CMSampleBufferRef source) CF_RETURNS_RETAINED {
     CMBlockBufferRef data = CMSampleBufferGetDataBuffer(source), copied = NULL;
@@ -61,10 +65,15 @@ static void enqueue(id receiver, SEL command, CMSampleBufferRef sample) {
         if (format && format->mFormatID == kAudioFormatLinearPCM && frames > 0 && frames <= UINT32_MAX
             && CMSampleBufferDataIsReady(sample)) {
             bool writable = SAPWantsMutableBuffers();
-            if (writable) copy = copySample(sample);
-            if (!writable || copy) {
+            const char *path = "AVSampleBufferAudioRenderer";
+            CMBlockBufferRef block = !writable && !SAPDiagnosticsEnabled() ? CMSampleBufferGetDataBuffer(sample) : NULL;
+            UInt32 planes = (format->mFormatFlags & kAudioFormatFlagIsNonInterleaved) ? format->mChannelsPerFrame : 1;
+            if (block && planes && planes <= MaxSampleBuffers && format->mBytesPerFrame &&
+                CMBlockBufferGetDataLength(block) / planes >= (uint64_t)frames * format->mBytesPerFrame) {
+                SAPNoteExternalPCM((__bridge const void *)receiver, path, format);
+            } else if (!writable || (copy = copySample(sample))) {
                 CMSampleBufferRef selected = copy ?: sample;
-                struct { UInt32 count; AudioBuffer buffers[32]; } storage = {0};
+                struct { UInt32 count; AudioBuffer buffers[MaxSampleBuffers]; } storage = {0};
                 CMBlockBufferRef retained = NULL;
                 size_t needed = 0;
                 OSStatus status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(selected, &needed,
@@ -74,7 +83,7 @@ static void enqueue(id receiver, SEL command, CMSampleBufferRef sample) {
                         (AudioBufferList *)&storage, needed, kCFAllocatorDefault, kCFAllocatorDefault, 0, &retained);
                 else if (!status) status = kCMSampleBufferError_ArrayTooSmall;
                 if (!status) {
-                    SAPProcessExternal((__bridge const void *)receiver, "AVSampleBufferAudioRenderer", format,
+                    SAPProcessExternal((__bridge const void *)receiver, path, format,
                         (AudioBufferList *)&storage, (UInt32)frames, writable);
                     // CoreMedia can return copied storage. Ensure that modified bytes
                     // are the bytes of the buffer actually passed to the renderer.
@@ -102,15 +111,17 @@ static void enqueue(id receiver, SEL command, CMSampleBufferRef sample) {
 static AVAudioPCMBuffer *preparePlayer(id receiver, AVAudioPCMBuffer *buffer) {
     const AudioStreamBasicDescription *format = buffer.format.streamDescription;
     SAPNoteScheduledBuffer(false, format ? format->mFormatID : 0);
-    if (!buffer.frameLength || !format || format->mFormatID != kAudioFormatLinearPCM) return buffer;
+    AVAudioFrameCount frames = buffer.frameLength;
+    if (!frames || !format || format->mFormatID != kAudioFormatLinearPCM) return buffer;
     bool writable = SAPWantsMutableBuffers();
     AVAudioPCMBuffer *selected = buffer;
+    const AudioBufferList *source = buffer.audioBufferList;
+    AudioBufferList *dest = NULL;
     if (writable) {
-        selected = [[AVAudioPCMBuffer alloc] initWithPCMFormat:buffer.format frameCapacity:buffer.frameLength];
+        selected = [[AVAudioPCMBuffer alloc] initWithPCMFormat:buffer.format frameCapacity:frames];
         if (!selected) { SAPNoteExtractionError(); return buffer; }
-        selected.frameLength = buffer.frameLength;
-        const AudioBufferList *source = buffer.audioBufferList;
-        AudioBufferList *dest = selected.mutableAudioBufferList;
+        selected.frameLength = frames;
+        dest = selected.mutableAudioBufferList;
         if (source->mNumberBuffers != dest->mNumberBuffers) { SAPNoteExtractionError(); return buffer; }
         for (UInt32 i = 0; i < source->mNumberBuffers; ++i) {
             if (!source->mBuffers[i].mData || dest->mBuffers[i].mDataByteSize < source->mBuffers[i].mDataByteSize) {
@@ -120,7 +131,7 @@ static AVAudioPCMBuffer *preparePlayer(id receiver, AVAudioPCMBuffer *buffer) {
         }
     }
     SAPProcessExternal((__bridge const void *)receiver, "AVAudioPlayerNode", format,
-        selected.mutableAudioBufferList, selected.frameLength, writable);
+        writable ? dest : (AudioBufferList *)source, frames, writable);
     return selected;
 }
 

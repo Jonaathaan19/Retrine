@@ -30,7 +30,9 @@ static void sampleSink(id self, SEL cmd, CMSampleBufferRef sample) {
         return;
     }
     const AudioStreamBasicDescription *fmt = CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(sample));
-    if (fmt->mFormatID != kAudioFormatLinearPCM) { assert(sample == lastOriginal); sinkCalls++; return; }
+    if (fmt->mFormatID != kAudioFormatLinearPCM || fmt->mBitsPerChannel == 16) {
+        assert(sample == lastOriginal); sinkCalls++; return;
+    }
     struct { UInt32 count; AudioBuffer buffers[32]; } data;
     CMBlockBufferRef retained = NULL;
     size_t needed = 0; OSStatus q = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample, &needed, NULL, 0, NULL, NULL, 0, NULL); assert(!q && needed <= sizeof(data));
@@ -89,14 +91,45 @@ static CMSampleBufferRef sample(AVAudioPCMBuffer *pcm) {
     CMSetAttachment(result, CFSTR("probe-test"), CFSTR("preserved"), kCMAttachmentMode_ShouldPropagate);
     CFRelease(format); return result;
 }
+static void checkMixedFlags(AVSampleBufferAudioRenderer *renderer) {
+    AudioStreamBasicDescription mixed = {48000, kAudioFormatLinearPCM,
+        kAudioFormatFlagIsPacked | kAudioFormatFlagIsFloat | kAudioFormatFlagIsSignedInteger,
+        2, 1, 2, 1, 16, 0};
+    CMAudioFormatDescriptionRef format;
+    assert(!CMAudioFormatDescriptionCreate(NULL, &mixed, 0, NULL, 0, NULL, NULL, &format));
+    int16_t samples[] = {0, 0x3f00, 0, 0x3f00};
+    CMBlockBufferRef data;
+    assert(!CMBlockBufferCreateWithMemoryBlock(NULL, samples, sizeof(samples), kCFAllocatorNull,
+        NULL, 0, sizeof(samples), 0, &data));
+    CMSampleTimingInfo timing = {CMTimeMake(1, 48000), CMTimeMake(7, 1), kCMTimeInvalid};
+    size_t size = sizeof(samples[0]);
+    CMSampleBufferRef input;
+    assert(!CMSampleBufferCreateReady(NULL, data, format, 4, 1, &timing, 1, &size, &input));
+    lastOriginal = input;
+    unsigned before = sinkCalls;
+    [renderer enqueueSampleBuffer:input];
+    SAPSnapshot snapshot; SpotifyAudioProbeReadSnapshot(&snapshot);
+    assert(sinkCalls == before + 1 && !snapshot.extractionErrors);
+    assert(snapshot.formatFlags == mixed.mFormatFlags && snapshot.lastFrames == 4 && !snapshot.peakMillionths);
+    CFRelease(input); CFRelease(data); CFRelease(format);
+}
 int main(void) { @autoreleasepool {
-    SAPDiagnosticsSetEnabled(true);
+    SAPDiagnosticsSetEnabled(false);
 
     method_setImplementation(class_getInstanceMethod(AVSampleBufferAudioRenderer.class, @selector(enqueueSampleBuffer:)), (IMP)sampleSink);
     method_setImplementation(class_getInstanceMethod(AVAudioPlayerNode.class, @selector(scheduleBuffer:atTime:options:completionCallbackType:completionHandler:)), (IMP)playerSink);
     method_setImplementation(class_getInstanceMethod(AVAudioPlayerNode.class, @selector(scheduleBuffer:completionHandler:)), (IMP)playerShortSink);
     SpotifyAudioProbeInitialize(); SAPInstallAVHooks(); SAPInstallAVHooks();
     AVSampleBufferAudioRenderer *renderer = [AVSampleBufferAudioRenderer new];
+    CMSampleBufferRef idle = sample(pcm(NO));
+    lastOriginal = idle;
+    [renderer enqueueSampleBuffer:idle];
+    SAPSnapshot s; SpotifyAudioProbeReadSnapshot(&s);
+    assert(sinkCalls == 1 && s.pcmConfirmed && s.unitAddress == (uintptr_t)(__bridge void *)renderer);
+    assert(s.sampleRate == 48000 && s.channels == 2 && s.lastCallbackAgeSeconds >= 0);
+    assert(!s.sampleBufferCalls && !s.callbacks && !s.pcmBytes && !s.frames);
+    CFRelease(idle);
+    SAPDiagnosticsSetEnabled(true);
     for (unsigned layout = 0; layout < 2; ++layout) {
         AVAudioPCMBuffer *buffer = pcm(layout);
         CMSampleBufferRef input = sample(buffer); lastOriginal = input;
@@ -125,9 +158,9 @@ int main(void) { @autoreleasepool {
     [renderer enqueueSampleBuffer:encodedSample];
     SpotifyAudioProbeSetObserver(NULL);
     CFRelease(encodedSample); CFRelease(encoded); CFRelease(compressedFormat);
-    SAPSnapshot s; SpotifyAudioProbeReadSnapshot(&s);
+    SpotifyAudioProbeReadSnapshot(&s);
     assert(s.objcHooks == 5 && s.sampleBufferCalls == 7 && s.playerBufferCalls == 2 && s.callbacks == 8);
-    assert(sinkCalls == 9 && s.compressedBuffers == 1 && completions == 2 && s.extractionErrors == 0);
+    assert(sinkCalls == 10 && s.compressedBuffers == 1 && completions == 2 && s.extractionErrors == 0);
     // A chained original may reenter and throw. Catching that exception must
     // leave subsequent calls on this thread eligible for Pixie processing.
     AVAudioPCMBuffer *recoveryPCM = pcm(NO);
@@ -141,8 +174,10 @@ int main(void) { @autoreleasepool {
     assert(exceptionObserved && enqueueExceptionCalls == 2);
     [renderer enqueueSampleBuffer:recoverySample];
     SpotifyAudioProbeReadSnapshot(&s);
-    assert(s.sampleBufferCalls == callsBeforeException + 2 && sinkCalls == 10);
+    assert(s.sampleBufferCalls == callsBeforeException + 2 && sinkCalls == 11);
     CFRelease(recoverySample);
+    checkMixedFlags(renderer);
+    puts("PASS: diagnostics-off idle PCM confirmation and mixed float/integer PCM passthrough without metering");
     puts("PASS: nested original enqueue exception propagates; later buffers still reach Pixie processing");
     printf("PASS: actual Objective-C method interception; CoreMedia interleaved/planar PCM; passthrough identity; independent mutable copies; unchanged originals; metadata/timing; nested scheduling and completions. AV hooks=%u calls=%llu/%llu\n", s.objcHooks, s.sampleBufferCalls, s.playerBufferCalls);
 } }
