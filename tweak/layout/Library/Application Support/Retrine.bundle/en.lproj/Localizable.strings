@@ -1180,7 +1180,6 @@
 
 "settings.labs.ai_badges.title" = "AI badges";
 "settings.labs.comments_card.title" = "Comments card";
-"settings.labs.dj.header" = "DJ";
 "settings.labs.dj_auto_mix.title" = "Auto mix";
 "settings.labs.dj_auto_mix_menu.title" = "Auto mix in the context menu";
 "settings.labs.intro" = "Unreleased features; some do nothing on your version. A switch that is on forces the feature on; off leaves it to Spotify, which may still turn it on. Changes apply after you restart Spotify.";
@@ -3139,6 +3138,7 @@
 "settings.search.artists.keywords" = "artist header photo bio";
 "settings.search.audio_effects.keywords" = "equalizer eq bass treble crossfeed reverb compressor limiter";
 "settings.search.automix.keywords" = "automix crossfade gapless transition mix";
+"settings.search.dj.keywords" = "AI DJ queue next set home card button beta badge auto mix";
 "settings.search.home.keywords" = "home page gradient";
 "settings.search.labs.keywords" = "experimental experiments flags";
 "settings.search.listening_stats.keywords" = "statistics history top songs streaks charts";

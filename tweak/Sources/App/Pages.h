@@ -19,5 +19,6 @@ UIViewController *SGAppearancePage(void);   // the stored look's accent and AMOL
 UIViewController *SGSearchLibrarySettingsPage(void);
 UIViewController *SGPlaybackSettingsPage(void);
 UIViewController *SGPlayerSettingsPage(void);
+UIViewController *SGDJSettingsPage(void);
 UIViewController *SGLyricsSettingsPage(void);   // with Sing (Shared/Sing) on it
 UIViewController *SGNavbarPage(void);       // the tab editor of whichever look is stored

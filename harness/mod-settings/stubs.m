@@ -114,6 +114,7 @@ NSArray<SGModRow *> *SGOnDeviceTranslatorRows(void) {
 }
 SGModSection *SGPlaybackRulesSection(SGModRow *artists, SGModRow *songs) { return SGSection(nil, @[artists, songs]); }
 SGModSection *SGDJSettingsSection(void) { return SGSection(nil, @[]); }
+SGModSection *SGDJLabsSection(void) { return nil; }
 SGModSection *SGSponsorBlockSettingsSection(void) { return SGSection(nil, @[]); }
 SGModSection *SGRPlayerButtonsSection(void) { return SGSection(nil, @[]); }
 void SGMotionCacheBytes(void (^done)(uint64_t bytes)) { done(0); }

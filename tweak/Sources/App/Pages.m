@@ -35,6 +35,8 @@
 #import "Redesigned/Search/Search.h"
 #import "Redesigned/Library/Library.h"
 #import "Native/Home/Home.h"
+#import "Redesigned/Home/Home.h"
+#import "Shared/Flags/Flags.h"
 #import "Shared/AdBlock/AdBlock.h"
 
 NSString *SGRedesignedUIInfoText(void) {
@@ -294,9 +296,23 @@ UIViewController *SGPlayerSettingsPage(void) {
 
     // The redesign's page leads with a card of its player and the background's control, the background's
     // rows and the Mini player section under it.
-    [sections addObject:SGDJSettingsSection()];
     if (!native) return SGRPlayerSettingsPage(sections);
     SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.player.title", @"Player") intro:SGRestartNote sections:sections footer:nil];
     page.tiles = YES;
     return page;
+}
+
+UIViewController *SGDJSettingsPage(void) {
+    NSString *card = SGL(@"settings.home.hide.dj_card.title", @"DJ card");
+    BOOL redesigned = SGRedesignedUIStored();
+    NSArray *home = redesigned ? @[SGShownRow(card, nil, SGRKeyHomeHideDJ)] : @[
+        SGHideRow(card, nil, SGHideHomeDJ),
+        SGKillRow(SGL(@"settings.home.hide.dj_button.title", @"DJ button"), @"ios-home-evopage-impl.idj_show_dj_button"),
+        SGKillRow(SGL(@"settings.home.hide.dj_beta_badge.title", @"DJ beta badge"), @"ios-home-evopage-impl.dj_mdc_beta_badge_enabled"),
+    ];
+    NSString *heading = redesigned ? SGL(@"settings.home.on_home.header", @"On Home") : SGL(@"settings.home.hide.header", @"Hide on Home");
+    NSMutableArray *sections = [@[SGDJSettingsSection(), SGSection(heading, home)] mutableCopy];
+    SGModSection *labs = SGDJLabsSection();
+    if (labs) [sections addObject:labs];
+    return [[SGModPage alloc] initWithTitle:SGL(@"settings.dj.section", @"DJ") intro:SGRestartNote sections:sections footer:nil];
 }

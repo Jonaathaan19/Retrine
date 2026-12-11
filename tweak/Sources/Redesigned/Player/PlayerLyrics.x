@@ -710,6 +710,7 @@ static void placeTitleRow(SGRLyricsLayout l) {
 #pragma mark - opening and closing
 
 BOOL SGRPlayerLyricsAvailable(void) {
+    if ([SGURIString(SGPlayerState().track.URI) hasPrefix:@"spotify:media:"]) return NO;
     NSString *track = SGKaraokePlayingTrack();
     return track != nil && (SGKaraokeLinesForTrack(track) != nil || SGLyricsLoadFailed(track));
 }
@@ -1384,6 +1385,17 @@ static void switchPage(BOOL queue) {
     SGLog(@"redesign player: the page shows the %@", queue ? @"queue" : @"lyrics");
 }
 
+static void finishClose(UIView *host, SGRPlayerLyricsOverlay *overlay) {
+    replaceCoverList(NO);
+    UIViewController *queuePage = objc_getAssociatedObject(overlay, &kQueuePageKey);
+    if (queuePage.viewIfLoaded.superview == overlay.stage) [queuePage.view removeFromSuperview];
+    sg_queuePage = NO;
+    // Keep the karaoke view's browsing position until UIKit commits the interactive dismissal.
+    if (overlay == sg_dismissingPage) overlay.hidden = YES;
+    else [overlay removeFromSuperview];
+    [host setNeedsLayout];
+}
+
 static void setOpen(BOOL open, BOOL animated) {
     UIView *host = sg_host;
     if (open == sg_open) return;
@@ -1406,6 +1418,24 @@ static void setOpen(BOOL open, BOOL animated) {
     sg_preparingFade = YES;
     sg_open = open;
     SGRPlayerLyricsChanged();
+
+    if (!open) {
+        [sg_rest invalidate];
+        sg_rest = nil;
+        if (!animated || !l.ok) {
+            SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
+            [UIView performWithoutAnimation:^{
+                [overlay.thumb.layer removeAllAnimations];
+                [overlay.stage.layer removeAllAnimations];
+                sg_preparingFade = NO;
+                placeTitleRow((SGRLyricsLayout){0});
+                fadeFloating(NO);
+                finishClose(host, overlay);
+            }];
+            sg_moving = NO;
+            return;
+        }
+    }
 
     SGRPlayerLyricsOverlay *overlay = overlayIn(host);
     place(overlay, host, l);
@@ -1458,17 +1488,7 @@ static void setOpen(BOOL open, BOOL animated) {
             fadeFloating(!sg_wide);
             return;   // opened again while it was going away
         }
-        replaceCoverList(NO);
-        // The queue page leaves the stage with the page, and the next one opens on the lines unless it is asked for.
-        UIViewController *queuePage = objc_getAssociatedObject(overlay, &kQueuePageKey);
-        if (queuePage.viewIfLoaded.superview == overlay.stage) [queuePage.view removeFromSuperview];
-        sg_queuePage = NO;
-        // Detaching the karaoke view resets its browsing position. Keep it in the window, invisible,
-        // until UIKit commits the interactive dismissal.
-        if (overlay == sg_dismissingPage) overlay.hidden = YES;
-        else [overlay removeFromSuperview];
-        // The window may have resized while the animation owned placement.
-        [host setNeedsLayout];
+        finishClose(host, overlay);
     };
 
     if (!animated) {
@@ -1491,10 +1511,6 @@ static void setOpen(BOOL open, BOOL animated) {
                          animations:show completion:nil];
     }
     if (open) restartRest();
-    else {
-        [sg_rest invalidate];
-        sg_rest = nil;
-    }
     SGLog(@"redesign player: %@ %@, thumbnail %.0fx%.0f at %.0f,%.0f, title row up %.0f and right %.0f, stage %.0fx%.0f",
           sg_queuePage ? @"queue" : @"lyrics", open ? @"up" : @"away", l.thumb.size.width, l.thumb.size.height, l.thumb.origin.x, l.thumb.origin.y,
           -l.lift, l.shift, l.stage.size.width, l.stage.size.height);
@@ -2349,7 +2365,8 @@ static void syncFadedFloating(void) {
 
 - (BOOL)none {
     return SGViewForegroundActive(sg_host)
-        && _graceOver && !SGRPlayerLyricsAvailable() && !SGKaraokeLooking(SGKaraokePlayingTrack());
+        && ([_track hasPrefix:@"spotify:media:"] ||
+            (_graceOver && !SGRPlayerLyricsAvailable() && !SGKaraokeLooking(SGKaraokePlayingTrack())));
 }
 
 // The lines go once the grace is over and nothing is looking for the track's own any more.
@@ -2384,8 +2401,31 @@ static void syncFadedFloating(void) {
     });
 }
 
+- (void)narrationStarted {
+    _graceOver = YES;
+    ++_checkGeneration;
+    _pendingLinesKept = NO;
+    UIView *host = sg_host;
+    _pendingReconcile = !SGViewForegroundActive(host);
+    if (_pendingReconcile) {
+        if (host) deferLyricsHostRefresh(host, SGRLyricsPendingTrackCheck);
+        return;
+    }
+    if (SGRPlayerLyricsOpen()) {
+        if (sg_wide) {
+            refreshSide(NO);
+            [host setNeedsLayout];
+        } else setOpen(NO, NO);
+    } else SGRPlayerLyricsChanged();
+    SGRPlayerLandscapeLinesChanged();
+}
+
 - (void)reconcileActive {
     if (!SGViewForegroundActive(sg_host)) return;
+    if ([_track hasPrefix:@"spotify:media:"]) {
+        if (_pendingReconcile) [self narrationStarted];
+        return;
+    }
     BOOL hadLinesKept = _pendingLinesKept;
     _pendingReconcile = NO;
     _pendingLinesKept = NO;
@@ -2427,6 +2467,10 @@ static void syncFadedFloating(void) {
     if (!track || [track isEqualToString:_track]) return;
     _track = track;
     syncThumb();
+    if ([track hasPrefix:@"spotify:media:"]) {
+        [self narrationStarted];
+        return;
+    }
     // The lines already up wait out a grace for the new track's before they go, a track after it its own.
     [self restartChecks];
 }
