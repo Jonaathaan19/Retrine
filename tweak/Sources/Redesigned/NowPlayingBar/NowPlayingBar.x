@@ -33,6 +33,7 @@
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Navbar/TabBarLegacy.h"
+#import "Redesigned/Navbar/TabBarGeometry.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Player/Player.h"
@@ -382,6 +383,9 @@ static void restyleCardContent(UIView *card) {
         maskVideoCover(video, card.bounds.size.height);
         sg_cardArtwork = video;
     }
+}
+
+static void placeUnnamedProgress(UIView *card, BOOL legacy) {
     __block UIView *progress = sg_progress;
     if (![progress isDescendantOfView:card]) {
         progress = nil;
@@ -397,6 +401,7 @@ static void restyleCardContent(UIView *card) {
     CGSize cardSize = card.bounds.size;
     CGRect target = sg_capsule ? CGRectMake(cardSize.height, cardSize.height - 6, MAX(0, cardSize.width - 2 * cardSize.height), 2)
                                : CGRectMake(52, cardSize.height - 6, MAX(0, cardSize.width - 160), 2);
+    if (legacy && progress.superview) target = [progress.superview convertRect:target fromView:card];
     if (progress && !CGRectEqualToRect(progress.frame, target)) {
         progress.frame = target;
         [progress setNeedsLayout];
@@ -793,7 +798,7 @@ static BOOL barSceneBackgrounded(UIView *view) {
     if (!scene) return NO;
     if ([sg_barBackgroundedScenes containsObject:scene]) return YES;
     return [scene respondsToSelector:@selector(activationState)] &&
-        [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground;
+        [(UIWindowScene *)scene activationState] != UISceneActivationStateForegroundActive;
 }
 
 static BOOL barIsActiveForView(UIView *view) {
@@ -801,6 +806,86 @@ static BOOL barIsActiveForView(UIView *view) {
     UIView *owner = view ?: (sgr_nowPlayingRoot ?: sg_container.viewIfLoaded);
     return !barSceneBackgrounded(owner);
 }
+
+@interface SGRDurationFollower : NSObject
+@property(nonatomic, weak) UIView *duration, *glass, *track;
+@property(nonatomic, strong) CADisplayLink *link;
+@property(nonatomic) CGRect lastPane, lastBounds;
+@property(nonatomic) CGPoint lastCenter;
+@property(nonatomic) CFTimeInterval until;
+@end
+
+@implementation SGRDurationFollower
+- (void)stop {
+    [self.link invalidate];
+    self.link = nil;
+}
+- (void)suspend {
+    if (!self.link) return;
+    [self stop];
+    sg_barNeedsStyle = YES;
+    self.lastPane = CGRectNull;
+}
+- (BOOL)place:(BOOL)presentation {
+    UIView *slot = self.duration, *pane = self.glass, *track = self.track;
+    if (!slot.window || pane.window != slot.window || track.superview != slot || !barIsActiveForView(slot)) return NO;
+    CALayer *d = slot.layer, *g = pane.layer, *t = track.layer;
+    if (presentation && d.presentationLayer && g.presentationLayer && t.presentationLayer) {
+        d = d.presentationLayer;
+        g = g.presentationLayer;
+        t = t.presentationLayer;
+    }
+    CGRect frame = [d convertRect:g.bounds fromLayer:g];
+    CGFloat width = CGRectGetWidth(t.bounds), stroke = CGRectGetHeight(t.bounds);
+    if (!isfinite(CGRectGetMidX(frame)) || !isfinite(CGRectGetMaxY(frame)) || width <= 0 || stroke <= 0 ||
+        CGRectGetHeight(frame) < 20 || CGRectGetWidth(frame) < 40) return NO;
+    const CGFloat clearance = 1;
+    CGFloat inset = MAX(8, SGRTabProgressInset(MIN(kCardRadius, CGRectGetHeight(frame)/2), clearance));
+    CGFloat visible = MIN(width, MAX(1, CGRectGetWidth(frame) - 2*inset));
+    CGAffineTransform transform = CGAffineTransformMake(visible/width, 0, 0, 1,
+        CGRectGetMidX(frame)-t.position.x, CGRectGetMaxY(frame)-clearance-stroke/2-t.position.y);
+    if (!CGAffineTransformEqualToTransform(track.transform, transform))
+        [UIView performWithoutAnimation:^{ track.transform = transform; }];
+    return YES;
+}
+- (void)tick:(CADisplayLink *)link {
+    BOOL done = CACurrentMediaTime() >= self.until;
+    if (![self place:!done] || done) [self stop];
+}
+- (void)follow:(UIView *)duration glass:(UIView *)glass {
+    UIView *track = duration.subviews.firstObject;
+    if (duration.window && !barIsActiveForView(duration)) {
+        sg_barNeedsStyle = YES;
+        [self stop];
+        self.lastPane = CGRectNull;
+        return;
+    }
+    if (!track || !duration.window || duration.window != glass.window) {
+        [self stop];
+        self.lastPane = CGRectNull;
+        return;
+    }
+    CGRect frame = [duration convertRect:glass.bounds fromView:glass];
+    BOOL first = self.duration != duration || self.glass != glass || self.track != track || CGRectIsNull(self.lastPane);
+    BOOL changed = !CGRectEqualToRect(frame, self.lastPane) || !CGRectEqualToRect(track.bounds, self.lastBounds) ||
+        !CGPointEqualToPoint(track.center, self.lastCenter);
+    self.duration = duration; self.glass = glass; self.track = track;
+    self.lastPane = frame; self.lastBounds = track.bounds; self.lastCenter = track.center;
+    if (first || SGRReduceMotion()) [self stop];
+    else if (changed) {
+        self.until = CACurrentMediaTime() + MAX(0.85, UIView.inheritedAnimationDuration + 0.2);
+        if (!self.link) {
+            self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+            float fps = MIN(120, duration.window.screen.maximumFramesPerSecond);
+            self.link.preferredFrameRateRange = CAFrameRateRangeMake(MIN(80, fps), fps, fps);
+            [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+    }
+    if (![self place:self.link != nil]) [self stop];
+}
+@end
+
+static SGRDurationFollower *sg_durationFollower;
 
 // Shuffle and repeat as the player reports them: lit in the accent while on, repeat's glyph with its 1 while it
 // repeats the track, and VoiceOver told which. Dimmed with nothing to play.
@@ -1058,17 +1143,19 @@ static void ensureBarActivityObserver(void) {
                 BOOL active = [note.name isEqual:UIApplicationDidBecomeActiveNotification];
                 sg_barInactive = !active;
                 if (active) reconcileNowPlayingBarForScene(nil);
+                else [sg_durationFollower suspend];
                 for (SGRBarText *text in [sg_barTexts allObjects]) [text updateScrolling];
             }];
         }
-        for (NSString *name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
+        for (NSString *name in @[UISceneWillDeactivateNotification, UISceneDidEnterBackgroundNotification, UISceneDidActivateNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 id scene = note.object;
                 if (!scene) return;
-                BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
+                BOOL backgrounded = ![note.name isEqualToString:UISceneDidActivateNotification];
                 if (backgrounded) [sg_barBackgroundedScenes addObject:scene];
                 else [sg_barBackgroundedScenes removeObject:scene];
                 if (!backgrounded) reconcileNowPlayingBarForScene(scene);
+                else if (barWindowScene(sg_durationFollower.duration.window) == scene) [sg_durationFollower suspend];
                 for (SGRBarText *text in [sg_barTexts allObjects]) {
                     if (barWindowScene(text.window) == scene) [text updateScrolling];
                 }
@@ -1525,11 +1612,22 @@ static void styleNowPlayingBar(UIViewController *container) {
     frame.size.height = MIN(frame.size.height, 80);
     if (frame.size.height < 30 || frame.size.width < 100) return;
 
-    BOOL roundCard = capsule || (SGBelowiOS26() && sg_inline);
+    BOOL legacy = SGBelowiOS26();
+    BOOL compact = legacy && !capsule && sg_inline;
+    if (compact) {
+        frame.origin.y = CGRectGetMidY(frame) - kCardRadius;
+        frame.size.height = 2*kCardRadius;
+    }
+    static char durationKey;
+    UIView *duration = legacy ? SGRFindByIdentifier(bar, @"now-playing-bar-duration", &durationKey) : nil;
+    BOOL roundCard = capsule || compact;
     CGFloat radius = roundCard ? frame.size.height / 2 : MIN(kCardRadius, frame.size.height / 2);
     if (card) {
         roundView(card, radius);
         restyleCardContent(card);
+        if (compact) card.layer.cornerCurve = kCACornerCurveCircular;
+        if (duration) sg_progress = nil;
+        else placeUnnamedProgress(card, legacy);
     }
 
     BOOL made = objc_getAssociatedObject(container.view, &kGlassKey) != nil;
@@ -1541,6 +1639,8 @@ static void styleNowPlayingBar(UIViewController *container) {
     sg_cardGlass = glass;
     glass.frame = frame;
     SGShapeGlass(glass, radius, roundCard);
+    if (duration && !sg_durationFollower) sg_durationFollower = [SGRDurationFollower new];
+    [sg_durationFollower follow:duration glass:glass];
     SGRDarkenLegacyBarGlass(glass);
     placeStripGlass(container.view, strip, frame, stripAbove);
     watchCard(container.view, frame, radius);
@@ -1645,9 +1745,24 @@ static void styleNowPlayingBar(UIViewController *container) {
 
 static SGRBarOptionsWatcher *sg_optionsWatcher;
 
+%group SGRLegacyDuration
+%hook _TtC18NowPlaying_BarImpl22DurationViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *duration = ((UIViewController *)self).viewIfLoaded;
+    if (sg_durationFollower.duration == duration && [duration isDescendantOfView:sg_container.viewIfLoaded])
+        [sg_durationFollower follow:duration glass:sg_cardGlass];
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    Class duration = NSClassFromString(@"NowPlaying_BarImpl.DurationViewController");
+    if (SGBelowiOS26() && duration) {
+        %init(SGRLegacyDuration, _TtC18NowPlaying_BarImpl22DurationViewController = duration);
+    }
     Class touch = SGFileprivateViewClass("_TtC22NowPlaying_BarPageImplP33_CCC0D2EEA6D4725EECD8965E8C38C86D20TouchPassthroughView", UIView.class);
     if (touch) {
         %init(SGRBarTouchHooks, SGRBarTouchView = touch);

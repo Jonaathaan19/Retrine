@@ -34,6 +34,8 @@ BOOL SGRPageWantsBar(UIViewController *page) {
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
     NSMutableArray *resolved = [NSMutableArray array];
+    Class artist = NSClassFromString(@"SongDNAPages_ArtistsDNAPageImpl.ArtistsDNAViewController");
+    if (artist && SGUseLegacyGlass()) [resolved addObject:artist];
     for (NSString *name in @[
         @"Recents_RecentsPageImpl.RecentsViewController", @"YourUpdates_CommonImpl.NotificationCenterViewController",
         @"LiveEvents_ArtistLiveEventsPageImpl.ArtistLiveEventsPageViewController", @"Blend_BlendInvitationImpl.BIViewController",

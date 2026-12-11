@@ -662,6 +662,38 @@ static void checkConnectButton(void) {
     sg_checks++;
 }
 
+static void checkDurationTracking(UIWindow *window) {
+    UIView *host = window.rootViewController.view;
+    UIView *pane = [[UIView alloc] initWithFrame:CGRectMake(20, 10, 200, 48)];
+    UIView *slot = [[UIView alloc] initWithFrame:host.bounds];
+    UIView *track = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 2)];
+    [host addSubview:pane];
+    [host addSubview:slot];
+    [slot addSubview:track];
+    sg_durationFollower = [SGRDurationFollower new];
+    [sg_durationFollower follow:slot glass:pane];
+    HARNESS_CHECK(CGRectGetMaxY(track.frame) == 57 && CGRectGetMidX(track.frame) == 120);
+    HARNESS_CHECK(fabs(hypot(CGRectGetMinX(track.frame) - 44, CGRectGetMaxY(track.frame) - 34) - 24) < 0.001);
+    pane.center = CGPointMake(140, 34);
+    [sg_durationFollower follow:slot glass:pane];
+    CAFrameRateRange range = sg_durationFollower.link.preferredFrameRateRange;
+    float displayRate = MIN(120, window.screen.maximumFramesPerSecond);
+    HARNESS_CHECK(sg_durationFollower.link && range.maximum == displayRate && range.preferred == displayRate &&
+                  range.minimum == MIN(displayRate, 80));
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:UISceneWillDeactivateNotification object:window.windowScene];
+    HARNESS_CHECK(!sg_durationFollower.link);
+    pane.center = CGPointMake(160, 34);
+    [sg_durationFollower follow:slot glass:pane];
+    HARNESS_CHECK(!sg_durationFollower.link);
+    [center postNotificationName:UISceneDidActivateNotification object:window.windowScene];
+    [sg_durationFollower follow:slot glass:pane];
+    HARNESS_CHECK(CGRectGetMidX(track.frame) == 160 && !sg_durationFollower.link);
+    sg_durationFollower = nil;
+    [slot removeFromSuperview];
+    [pane removeFromSuperview];
+}
+
 // The cover's two views of Spotify's, the outer one plain and the image's own with Spotify's 4pt corners, as rounded
 // for each shape: a circle unless set, 8pt corners for Rounded square, and back, on the same card as the choice changes.
 static void checkArtworkShape(void) {
@@ -1085,6 +1117,7 @@ static void runDisabled(void) {
     checkNextButton();
     checkConnectButton();
     checkArtworkShape();
+    checkDurationTracking(UIApplication.sharedApplication.delegate.window);
     checkVideoCover(UIApplication.sharedApplication.delegate.window);
     checkVideoCoverNeighbours(UIApplication.sharedApplication.delegate.window);
     checkStaleCapsuleRow();

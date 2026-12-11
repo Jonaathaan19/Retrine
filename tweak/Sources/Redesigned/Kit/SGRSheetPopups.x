@@ -50,6 +50,23 @@ static void shareAction(UIView *image, Class nativeShare) {
 %ctor {
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
+    SGRPassController(NSClassFromString(@"SmartShuffle_CoreImpl.PlayModePickerViewController"), ^(UIViewController *c) {
+        UIView *root = c.viewIfLoaded;
+        if (!root.window) return;
+        UIView *picker = SGFirstView(root, ^BOOL(UIView *v) { return SGClassEndsWith(v.class, @"PlayModePickerView"); });
+        UIView *outer = SGRSheetAround(picker ?: root);
+        if (outer) {
+            if (picker && outer != picker) {
+                SGRRemoveSurface(picker);
+                picker.backgroundColor = UIColor.clearColor;
+                SGRClearSheetBands(picker, CGRectGetWidth(picker.bounds));
+            }
+            SGRSheetPaneSurface(outer);
+        } else if (picker) SGRSurfaceIn(picker, picker.layer.cornerRadius ?: 28);
+    });
+    if (SGUseLegacyGlass())
+        SGRPassController(NSClassFromString(@"SongDNAPages_AboutSongDNAPageImpl.AboutSongDNASheetViewController"),
+            ^(UIViewController *c) { if (c.viewIfLoaded.window) SGRSheetSurface(c); });
     Class share = NSClassFromString(@"Share_MenuImpl.NativeShareMenuViewController");
     if (share) SGRPassView(NSClassFromString(@"SwiftUI._UIGraphicsView"), ^(UIView *image) { shareAction(image, share); });
     for (NSString *name in @[@"Share_MenuImpl.NativeShareMenuViewController",

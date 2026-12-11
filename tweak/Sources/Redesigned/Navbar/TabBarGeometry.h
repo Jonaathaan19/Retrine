@@ -2,6 +2,12 @@
 #include <math.h>
 #include <stddef.h>
 
+static inline double SGRTabProgressInset(double radius, double clearance) {
+    radius = fmax(0, radius);
+    clearance = fmax(0, fmin(radius, clearance));
+    return radius - sqrt(clearance * (2 * radius - clearance));
+}
+
 static inline double SGRTabRollShift(double platterX, double height, double compactCenterX) {
     double shift = compactCenterX - height * .5 - platterX;
     return isfinite(shift) ? fmin(0, shift) : 0;

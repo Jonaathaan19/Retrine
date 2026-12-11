@@ -1,5 +1,33 @@
 #import <UIKit/UIKit.h>
 #import "../harness-fail.h"
+#import "toolbar.inc"
+
+NSString *const SGRPlaylistListIdentifier = @"Playlist.List";
+UIView *SGRPlaylistPageOf(UIView *view) { return view.superview; }
+CGFloat SGRPlaylistRestingOffset(UIScrollView *list) { return -list.adjustedContentInset.top; }
+
+static void checkNestedToolbar(UIView *page) {
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 320, 480) collectionViewLayout:[UICollectionViewFlowLayout new]];
+    list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    list.accessibilityIdentifier = SGRPlaylistListIdentifier;
+    [page addSubview:list];
+    list.contentSize = CGSizeMake(320, 800);
+    CGFloat edge = page.safeAreaInsets.top + 44;
+    UIView *toolbar = [[UIView alloc] initWithFrame:CGRectMake(0, edge+32, 320, 32)];
+    [list addSubview:toolbar];
+    Class chips = objc_allocateClassPair(UIView.class, "Toolbar_Core.ToolbarChipCollectionView", 0);
+    objc_registerClassPair(chips);
+    UIView *row = [[chips alloc] initWithFrame:toolbar.bounds];
+    [toolbar addSubview:row];
+    toolbarPass(toolbar);
+    list.contentOffset = CGPointMake(0, 48);
+    HARNESS_CHECK(fabs(row.layer.opacity-0.5) < 0.001 && row.userInteractionEnabled);
+    toolbar.frame = CGRectOffset(toolbar.frame, 0, 32);
+    list.contentOffset = CGPointMake(0, 64);
+    HARNESS_CHECK(row.layer.opacity == 0 && !row.userInteractionEnabled);
+    list.contentOffset = CGPointZero;
+    HARNESS_CHECK(row.layer.opacity == 1 && row.userInteractionEnabled);
+}
 
 @interface MockDefaultToolbarElement : UIView @end
 @implementation MockDefaultToolbarElement @end
@@ -42,10 +70,29 @@ static void check(Class rowClass) {
     }
 }
 
-int main(void) {
-    @autoreleasepool {
-        check(MockDefaultToolbarElement.class);
-        check(UIView.class);
-        puts("Playlist chip row: passed");
-    }
+@interface ChipPage : UIViewController @end
+@implementation ChipPage
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    check(MockDefaultToolbarElement.class);
+    check(UIView.class);
+    checkNestedToolbar(self.view);
+    puts("Playlist chip row: passed");
+    exit(0);
+}
+@end
+
+@interface ChipApp : UIResponder <UIApplicationDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+@implementation ChipApp
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 320, 480)];
+    self.window.rootViewController = [ChipPage new];
+    return YES;
+}
+@end
+
+int main(int argc, char **argv) {
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(ChipApp.class)); }
 }

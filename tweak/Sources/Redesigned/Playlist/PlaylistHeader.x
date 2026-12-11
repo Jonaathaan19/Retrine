@@ -636,6 +636,17 @@ static void glassUp(UIView *box, const void *key) {
     SGRGlassCapsuleInside(box, key, size, NO);
 }
 
+CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
+    static char headerKey, contentKey;
+    UIView *header = SGRFindByIdentifier(SGRPlaylistPageOf(list), @"PL.Header", &headerKey);
+    UIView *content = SGRFindByIdentifier(header, @"_contentViewContainer", &contentKey);
+    if (![content.superview.accessibilityIdentifier isEqual:@"_headerContentContainer"]) return NAN;
+    CGFloat full = CGRectGetHeight(header.bounds), reserved = CGRectGetMinY(content.frame);
+    if (!isfinite(full) || !isfinite(reserved) || full <= reserved || reserved < 0 ||
+        fabs(full - list.adjustedContentInset.top) > 2 || reserved > 200) return NAN;
+    return reserved - full;
+}
+
 static void applyToolbar(UIView *headerRoot) {
     static char kFieldKey, kSortBoxKey, kFieldGlassKey, kSortGlassKey;
     UIView *toolbar = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.Content", &kToolbarKey);

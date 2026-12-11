@@ -16,7 +16,7 @@
             @"_TtC29MarkAsPlayed_MarkAsPlayedImpl26MarkAsPlayedViewController", @"_TtC46PlaylistCollaboration_PlaylistInviteDialogImpl34PlaylistInviteDialogViewController",
             @"_TtC33Betamax_AudioLanguageSelectorImpl35AudioLanguageSelectorViewController", @"_TtC21Betamax_SubtitlesImpl32SubtitlesSelectionViewController",
             @"_TtC24ContextMenu_InternalImpl25ContextMenuViewController", @"Connect_ContextMenuPageImpl.ContextMenuViewController",
-            @"SmartShuffle_CoreImpl.PlayModePickerViewController", @"SPTSortingFilteringPickerViewController",
+            @"SPTSortingFilteringPickerViewController",
             @"PodcastPlaybackSpeed_UIImpl.PlaybackSpeedViewController", @"Transcript_ReadAlongImpl.ReportReadAlongViewController",
             @"Ratings_CommonImpl.RatingsAndReviewsRatePodcastViewController"]) {
         Class cls = NSClassFromString(name);

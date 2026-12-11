@@ -60,6 +60,13 @@ void SGRSurfaceIn(UIView *card, CGFloat radius) {
     if (!card.clipsToBounds) card.clipsToBounds = YES;
 }
 
+void SGRRemoveSurface(UIView *card) {
+    UIView *plate = objc_getAssociatedObject(card, &kPlate);
+    if (!plate) return;
+    [plate removeFromSuperview];
+    objc_setAssociatedObject(card, &kPlate, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 void SGRClearSheetBands(UIView *view, CGFloat sheetWidth) {
     if (sheetWidth <= 0 || SGIsGlassSurface(view) || [view isKindOfClass:SGRSurfacePlate.class] || SGKeepsColor(view)) return;
     CGFloat white, alpha;
@@ -79,7 +86,10 @@ UIView *SGRSheetAround(UIView *content) {
 }
 
 void SGRSheetSurface(UIViewController *controller) {
-    UIView *sheet = SGRSheetAround(controller.viewIfLoaded);
+    SGRSheetPaneSurface(SGRSheetAround(controller.viewIfLoaded));
+}
+
+void SGRSheetPaneSurface(UIView *sheet) {
     if (!sheet) return;
     SGRClearSheetBands(sheet, CGRectGetWidth(sheet.bounds));
     SGRSurfaceIn(sheet, sheet.layer.cornerRadius ?: 28);

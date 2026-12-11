@@ -65,3 +65,4 @@ UIColor *SGRPlaylistResolvedColor(UIView *view);
 void SGRPlaylistSetArtwork(UIView *view, UIImage *image);
 // The page `view` is on has no cover to wait for (Liked Songs): shown now rather than after the field's limit.
 void SGRPlaylistShowPage(UIView *view);
+CGFloat SGRPlaylistRestingOffset(UIScrollView *list);
