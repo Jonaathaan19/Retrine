@@ -19,17 +19,20 @@ import fcntl
 import io
 import json
 import os
+import plistlib
 import posixpath
 import re
+import select
 import shlex
 import signal
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -568,6 +571,8 @@ def derive_deps(harness):
     hdir = "harness/" + harness["dir"]
     own = harness_files(hdir)
     deps = set()
+    if harness.get("simulator"):
+        deps.add("harness/sim-pool.py")
     roots = set()
 
     # Follow executed runners, not every script beside them (manual/mutation runners stay out).
@@ -1161,7 +1166,79 @@ def terminate_harness(process):
         time.sleep(HARNESS_GROUP_POLL_SECONDS)
 
 
-def run_harness(command, *, output=None, cancel_event=None):
+class SimulatorPool:
+    """The planner owns creation so killing a harness cannot orphan an unreported UDID."""
+    def __init__(self, listener):
+        self.listener = listener
+        self.devices = {}
+
+    def acquire(self, device_type, runtime):
+        key = device_type, runtime
+        if key not in self.devices:
+            udid = subprocess.check_output(
+                ["xcrun", "simctl", "create", f"Harness-{os.getpid()}", device_type, runtime],
+                text=True, start_new_session=True).strip()
+            self.devices[key] = udid
+            print(f"=== Created {device_type} {udid}", flush=True)
+            return udid, True
+        udid = self.devices[key]
+        print(f"=== Resetting {device_type} {udid}", flush=True)
+        apps = subprocess.check_output(["xcrun", "simctl", "listapps", udid])
+        xml = subprocess.check_output(["plutil", "-convert", "xml1", "-o", "-", "-"], input=apps)
+        for bundle, info in plistlib.loads(xml).items():
+            if info["ApplicationType"] == "User":
+                subprocess.run(["xcrun", "simctl", "uninstall", udid, bundle], check=True)
+        for option, value in (("appearance", "light"), ("content_size", "large"), ("increase_contrast", "disabled")):
+            subprocess.run(["xcrun", "simctl", "ui", udid, option, value], check=True)
+        return udid, False
+
+    def serve_request(self):
+        if select.select([self.listener], [], [], 0)[0]:
+            connection, _ = self.listener.accept()
+            with connection, connection.makefile("rb") as request:
+                result = self.acquire(*json.load(request))
+                connection.sendall(json.dumps(result).encode())
+
+    def clear(self):
+        pending = None
+
+        def defer(signum, frame):
+            nonlocal pending
+            pending = signum
+
+        with ExitStack() as stack:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                stack.callback(signal.signal, sig, signal.signal(sig, defer))
+            for udid in self.devices.values():
+                # delete accepts both booted and stopped devices, including a failed boot.
+                stack.callback(subprocess.run, ["xcrun", "simctl", "delete", udid],
+                               check=True, start_new_session=True)
+            self.devices.clear()
+        if pending:
+            raise HarnessInterrupted(pending)
+
+
+@contextmanager
+def simulator_pool():
+    def interrupt(signum, frame):
+        raise HarnessInterrupted(signum)
+
+    with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(Path(directory) / "sim"))
+        listener.listen()
+        pool = SimulatorPool(listener)
+        previous = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
+        try:
+            yield pool
+        finally:
+            try:
+                pool.clear()
+            finally:
+                for sig, handler in previous.items():
+                    signal.signal(sig, handler)
+
+
+def run_harness(command, *, output=None, cancel_event=None, pool=None):
     process = None
     pending_signal = None
     returncode = None
@@ -1179,6 +1256,8 @@ def run_harness(command, *, output=None, cancel_event=None):
     # Most harness scripts read $THEOS with no fallback; a local run without it
     # would fail on /bin/logos.pl before checking anything. CI sets its own.
     env = dict(os.environ)
+    if pool:
+        env["HARNESS_SIM_POOL"] = pool.listener.getsockname()
     env.setdefault("THEOS", os.path.expanduser("~/theos"))
     try:
         if cancel_event is not None and cancel_event.is_set():
@@ -1190,6 +1269,8 @@ def run_harness(command, *, output=None, cancel_event=None):
         process = subprocess.Popen(command, shell=True, executable="/bin/bash",
                                    cwd=REPO, start_new_session=True, env=env, **popen_kwargs)
         while pending_signal is None and not (cancel_event is not None and cancel_event.is_set()):
+            if pool:
+                pool.serve_request()
             try:
                 returncode = process.wait(timeout=HARNESS_GROUP_POLL_SECONDS)
                 break
@@ -1496,16 +1577,21 @@ def _print_unclaimed_parallel_crashes(directory, existing, started, batch_harnes
             print("Cannot summarize crash report %r (%s)" % (path.name, error), file=stream, flush=True)
 
 
-def _run_sequential_harness(harness, reports):
+def _run_sequential_harness(harness, reports, pool):
     start = time.monotonic()
     with harness_locks(harness):
         print("=== %s: %s" % (harness["name"], harness["run"]), flush=True)
         existing = set(reports.rglob("*.ips"))
         started = time.time()
-        returncode = run_harness(harness["run"])
+        if is_simulator_harness(harness):
+            returncode = run_harness(harness["run"], pool=pool)
+        else:
+            returncode = run_harness(harness["run"])
         if returncode:
             watch = returncode < 0 or returncode > 128 or is_simulator_harness(harness)
             print_new_crashes(reports, existing, started, watch)
+            if is_simulator_harness(harness):
+                pool.clear()
     seconds = time.monotonic() - start
     print("=== %s: %s (%.1fs)" % (harness["name"], "PASS" if returncode == 0 else "FAIL", seconds),
           flush=True)
@@ -1676,19 +1762,18 @@ def cmd_run(args):
     host = [h for h in chosen if not is_simulator_harness(h)]
     sims = [h for h in chosen if is_simulator_harness(h)]
     try:
-        if jobs == 1 or len(host) <= 1:
-            for harness in chosen:
-                res = _run_sequential_harness(harness, reports)
-                results_by_name[harness["name"]] = res
-        else:
+        sequential = chosen
+        if jobs > 1 and len(host) > 1:
             results_by_name.update(_run_parallel_host_harnesses(host, reports, jobs))
-            for harness in sims:
-                res = _run_sequential_harness(harness, reports)
+            sequential = sims
+        with simulator_pool() if sims else nullcontext() as pool:
+            for harness in sequential:
+                res = _run_sequential_harness(harness, reports, pool)
                 results_by_name[harness["name"]] = res
     except HarnessInterrupted as error:
         print("error: interrupted by %s" % signal.Signals(error.signum).name, file=sys.stderr)
         return 128 + error.signum
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print("error: %s" % error, file=sys.stderr)
         return 2
 

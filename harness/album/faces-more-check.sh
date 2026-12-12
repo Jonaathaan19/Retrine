@@ -1,6 +1,6 @@
 #!/bin/sh
 # The album header's artist faces (faces-check.h) and the track rows' ⋯ in the page's colour (more-check.h), in a
-# simulator of its own, made for the run and deleted after it, on the album harness build.sh built (in build/, or
+# simulator on the album harness build.sh built (in build/, or
 # HARNESS_BUILD_DIR): the faces left to right, right to left and at the largest text size, the ⋯ with and without
 # Increase Contrast. Exits nonzero on any failure.
 # SHOTS=<dir> keeps the screenshots the runs ask for (album-faces-two-on/-off, album-faces-trio, album-more, suffixed
@@ -12,14 +12,12 @@ APP=${HARNESS_BUILD_DIR:-$HERE/build}/AlbumHarness.app
 THEOS=${THEOS:-$HOME/theos}
 export THEOS
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/album-faces-more.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+UDID=
+trap 'if [ -n "$UDID" ]; then python3 "$HERE/../sim-pool.py" release "$UDID"; fi; rm -rf "$WORK"' EXIT
 SHOTS=${SHOTS:-}
 
 SOURCE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"] == "iPhone 17 Pro"))')
-UDID=$(xcrun simctl clone "$SOURCE" "AlbumFacesMore-$$")
-trap 'xcrun simctl delete "$UDID"; rm -rf "$WORK"' EXIT
-xcrun simctl boot "$UDID"
-xcrun simctl bootstatus "$UDID" > /dev/null
+UDID=$(python3 "$HERE/../sim-pool.py" clone "AlbumFacesMore-$$" "$SOURCE")
 xcrun simctl ui "$UDID" content_size large
 xcrun simctl ui "$UDID" increase_contrast disabled
 xcrun simctl install "$UDID" "$APP"
@@ -46,7 +44,8 @@ $RUN "PASS album more: ⋯ at L 0.88" --shots "$SHOTS" --suffix=-contrast -- $CO
 xcrun simctl ui "$UDID" increase_contrast disabled
 
 if [ "$status" -eq 0 ]; then
-    xcrun simctl shutdown "$UDID"
+    python3 "$HERE/../sim-pool.py" release "$UDID"
+    UDID=
     python3 "$HERE/beside-check.py" --screenshots "${SHOTS:-$WORK/ipad}" || status=1
 fi
 

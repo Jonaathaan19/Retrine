@@ -5,15 +5,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/retrine-tour.XXXXXX")
 udid=""
 cleanup() {
-    if [ -n "$udid" ]; then xcrun simctl shutdown "$udid"; xcrun simctl delete "$udid"; fi
+    if [ -n "$udid" ]; then python3 "$here/../sim-pool.py" release "$udid"; fi
     rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 143' TERM INT
 OUT="$work/build" sh "$here/build.sh"
-udid=$(xcrun simctl create "SponsorBlock-tour-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
-xcrun simctl boot "$udid"
-xcrun simctl bootstatus "$udid" -b >/dev/null
+udid=$(python3 "$here/../sim-pool.py" create "SponsorBlock-tour-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
 app="$work/build/OnboardingHarness.app"
 xcrun simctl spawn "$udid" "$app/OnboardingHarness" environment-check
 xcrun simctl install "$udid" "$app"

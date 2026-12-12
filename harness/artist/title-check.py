@@ -3,10 +3,11 @@
 to left, with round Play and the capsule, on an iPhone 17 Pro simulator of the run's own, made for it and deleted after
 it. --screenshots <dir> keeps each case's screenshot there as artist-title-<case>.png. Exits nonzero when a case fails."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
-import shutil
+import runpy
 import subprocess
 import tempfile
 
@@ -58,21 +59,18 @@ def main():
         parser.error("--mutation requires --logos and builds its own app")
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
-    workspace = Path(tempfile.mkdtemp(prefix="artist-title-"))
-    device = None
     failed = []
-    try:
+    with ExitStack() as stack:
+        workspace = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="artist-title-")))
         env = dict(os.environ, HARNESS_BUILD_DIR=str(workspace / "build"))
         if not args.app and not args.mutation:
             run("sh", str(ROOT / "harness/artist/build.sh"), env=env, cwd=ROOT)
         runtimes = json.loads(subprocess.check_output(
             ["xcrun", "simctl", "list", "runtimes", "available", "-j"], text=True))
         runtime = next(r["identifier"] for r in runtimes["runtimes"] if r["platform"] == "iOS")
-        device = subprocess.check_output([
-            "xcrun", "simctl", "create", "Artist title check",
-            "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime], text=True).strip()
-        run("xcrun", "simctl", "boot", device)
-        run("xcrun", "simctl", "bootstatus", device, "-b")
+        simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
+        device = stack.enter_context(simulator("create", "Artist title check",
+                                              "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime))
         app = str(args.app or workspace / "build/ArtistHarness.app")
         if not args.mutation:
             run("xcrun", "simctl", "install", device, app)
@@ -125,18 +123,6 @@ def main():
                 check_case(device, case, artist, round_play, extra, args.screenshots)
             except RuntimeError as error:
                 failed.append(str(error))
-    finally:
-        try:
-            if device:
-                devices = json.loads(subprocess.check_output(
-                    ["xcrun", "simctl", "list", "devices", "-j"], text=True))
-                state = next(d["state"] for group in devices["devices"].values()
-                             for d in group if d["udid"] == device)
-                if state != "Shutdown":
-                    run("xcrun", "simctl", "shutdown", device)
-                run("xcrun", "simctl", "delete", device)
-        finally:
-            shutil.rmtree(workspace)
     if failed:
         raise SystemExit("\n".join(failed))
     print("[harness] PASS artist title: " + ", ".join(case for case, *_ in CASES))

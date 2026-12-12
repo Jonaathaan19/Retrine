@@ -4,14 +4,12 @@ here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/retrine-dropdown.XXXXXX")
 device=
 cleanup() {
-    if [ -n "$device" ]; then xcrun simctl shutdown "$device"; xcrun simctl delete "$device"; fi
+    if [ -n "$device" ]; then python3 "$here/../sim-pool.py" release "$device"; fi
     rm -rf "$work"
 }
 trap cleanup EXIT
 HARNESS_BUILD_DIR="$work/build" sh "$here/build.sh"
-device=$(xcrun simctl create "RetrineDropdown-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-26-5)
-xcrun simctl boot "$device"
-xcrun simctl bootstatus "$device" -b
+device=$(python3 "$here/../sim-pool.py" create "RetrineDropdown-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-26-5)
 xcrun simctl install "$device" "$work/build/SystemMenuHarness.app"
 python3 - "$device" <<'PY'
 import subprocess, sys

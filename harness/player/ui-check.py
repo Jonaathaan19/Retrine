@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run selected Player UI scenarios against one build; use a booted UDID or create a simulator."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -32,8 +34,9 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
                         "-framework", "CoreVideo", "-o", str(work / "settings-clip")], check=True)
         subprocess.run([str(work / "settings-clip"), str(work / "clip.mp4")], check=True)
         subprocess.run([str(work / "settings-clip"), str(work / "square.mp4"), "square"], check=True)
-    udid = args.udid
-    if not udid:
+    if args.udid:
+        lease = nullcontext(args.udid)
+    else:
         runtimes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"]))
         runtime = next(r["identifier"] for r in reversed(runtimes["runtimes"])
                        if r["isAvailable"] and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
@@ -45,12 +48,9 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
                                if d["identifier"].startswith("com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch"))
         else:
             device_type = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
-        udid = subprocess.check_output(["xcrun", "simctl", "create", f"PlayerUI-{os.getpid()}",
-                                       device_type, runtime], text=True).strip()
-    try:
-        if not args.udid:
-            subprocess.run(["xcrun", "simctl", "boot", udid], check=True)
-            subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], check=True)
+        simulator = runpy.run_path(str(HERE.parent / "sim-pool.py"))["simulator"]
+        lease = simulator("create", f"PlayerUI-{os.getpid()}", device_type, runtime)
+    with lease as udid:
         subprocess.run(["xcrun", "simctl", "install", udid, str(work / "build/PlayerHarness.app")], check=True)
         for name, option in [("APPEARANCE", "appearance"), ("CONTENT_SIZE", "content_size")]:
             if name in os.environ:
@@ -71,9 +71,3 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
                     verdict = result.group(3)
             if verdict != "PASS" or app.returncode:
                 raise SystemExit(f"FAILED: player {scenario}: {verdict or 'no verdict'}, app status {app.returncode}")
-    finally:
-        if not args.udid:
-            try:
-                subprocess.run(["xcrun", "simctl", "shutdown", udid], check=True)
-            finally:
-                subprocess.run(["xcrun", "simctl", "delete", udid], check=True)

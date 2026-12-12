@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import signal
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import time
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -109,15 +110,19 @@ class CrashDiagnostics(unittest.TestCase):
 
 
 class BuildInputSelection(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.index = tuple(MappingProxyType({key: tuple(value) if isinstance(value, list) else value
+                                            for key, value in entry.items()})
+                          for entry in planner.build_index())
+
     def test_local_cover_election_inputs(self):
-        index = planner.build_index()
         for name in ("Kit/SGRAnimatedCovers.m", "Kit/SGRPlayingBarsView.m", "Kit/SGRHeaderClip.m", "Library/LibraryRows.x",
                      "NowPlayingBar/NowPlayingBar.x", "Player/PlayerQueue.m", "Player/PlayerMorph.x"):
-            selected, _, _ = planner.plan(index, ["tweak/Sources/Redesigned/" + name], False)
+            selected, _, _ = planner.plan(self.index, ["tweak/Sources/Redesigned/" + name], False)
             self.assertIn("Local cover election", {entry["name"] for entry in selected}, name)
 
     def test_artist_logo_choices_inputs_independently_select_host_check(self):
-        index = planner.build_index()
         groups = {
             "tweak/Sources/Shared/AnimatedArtwork": ["SGArtistLogos.h", "SGArtistLogos.m", "SGArtistLogoMedia.h", "SGArtistLogoMedia.m"],
             "tweak/Sources/Redesigned/Artist": ["ArtistLogoBinding.h", "ArtistLogoBinding.m"],
@@ -128,11 +133,10 @@ class BuildInputSelection(unittest.TestCase):
             for filename in files:
                 path = f"{directory}/{filename}"
                 with self.subTest(path=path):
-                    selected, _, _ = planner.plan(index, [path], False)
+                    selected, _, _ = planner.plan(self.index, [path], False)
                     self.assertIn("Artist logo choices", {entry["name"] for entry in selected})
 
     def test_artist_logo_editor_inputs_independently_select_its_simulator(self):
-        index = planner.build_index()
         groups = {
             "tweak/Sources/Redesigned/Artist": ["ArtistHeader.x", "ArtistLogoBinding.h", "ArtistLogoBinding.m", "ArtistLogoEditor.m"],
             "tweak/Sources/Redesigned/Kit": ["SGRHeaderInfo.h", "SGRHeaderInfo.m"],
@@ -143,11 +147,10 @@ class BuildInputSelection(unittest.TestCase):
             for filename in files:
                 path = f"{directory}/{filename}"
                 with self.subTest(path=path):
-                    selected, _, _ = planner.plan(index, [path], False)
+                    selected, _, _ = planner.plan(self.index, [path], False)
                     self.assertIn("Artist logo editor", {entry["name"] for entry in selected})
 
     def test_layout_hooks_select_their_catalyst_checks(self):
-        index = planner.build_index()
         for source, name in [
             ("Playlist/PlaylistRows.x", "Playlist chip row"),
             ("Kit/SGRPlayingBarsView.m", "Page playing bars"),
@@ -156,25 +159,23 @@ class BuildInputSelection(unittest.TestCase):
             ("Player/PlayerFooter.x", "Player lyric preview margin"),
         ]:
             with self.subTest(source=source):
-                selected, _, _ = planner.plan(index, ["tweak/Sources/Redesigned/" + source], False)
+                selected, _, _ = planner.plan(self.index, ["tweak/Sources/Redesigned/" + source], False)
                 self.assertIn(name, {entry["name"] for entry in selected})
 
     def test_arrangement_changes_select_all_three_tab_consumers(self):
-        selected, _, _ = planner.plan(planner.build_index(), ["tweak/Sources/Redesigned/Navbar/NavbarLayout.m"], False)
+        selected, _, _ = planner.plan(self.index, ["tweak/Sources/Redesigned/Navbar/NavbarLayout.m"], False)
         self.assertLessEqual({"Tab organizer backup", "Tab organizer editor", "Tab bar rendering"}, {entry["name"] for entry in selected})
 
     def test_reading_source_does_not_compile_its_imports(self):
-        index = planner.build_index()
         for path, expected in [
             ("tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.m", True),
             ("tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h", False),
         ]:
             with self.subTest(path=path):
-                selected, _, _ = planner.plan(index, [path], False)
+                selected, _, _ = planner.plan(self.index, [path], False)
                 self.assertEqual(expected, "Sing model-free" in {entry["name"] for entry in selected})
 
     def test_player_python_runner_keeps_its_compiled_inputs(self):
-        index = planner.build_index()
         paths = [
             "tweak/Sources/Redesigned/Player/PlayerMix.x",
             "tweak/Sources/Redesigned/Player/PlayerSettings.m",
@@ -187,11 +188,120 @@ class BuildInputSelection(unittest.TestCase):
         ]
         for path in paths:
             with self.subTest(path=path):
-                selected, _, _ = planner.plan(index, [path], False)
+                selected, _, _ = planner.plan(self.index, [path], False)
                 self.assertLessEqual(
                     {"Player settings", "Player background sheet", "Player AutoMix UI", "Player CD cover"},
                     {entry["name"] for entry in selected},
                 )
+
+
+class SimulatorLifecycle(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.devices = self.home / "devices"
+        self.devices.mkdir()
+        (self.home / "apps").write_bytes(plistlib.dumps({
+            "fixture": {"ApplicationType": "User"}, "system": {"ApplicationType": "System"},
+        }))
+        for tool, body in [("plutil", "cat"), ("sh", "exit 0"), ("xcrun", """
+cd "$HOME/devices"
+case "$2" in
+    create) id=$(mktemp -d "$4-$5.XXXXXX"); echo "$id" ;;
+    clone) test -d "$3"; mktemp -d clone.XXXXXX ;;
+    list)
+        case "$3" in
+            runtimes) echo '{"runtimes":[{"isAvailable":true,"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-26-5"}]}' ;;
+            devices) echo '{"devices":{"ios":[{"name":"iPad Pro 13-inch (M5)","udid":"source"}]}}' ;;
+        esac ;;
+    bootstatus) mkdir "$3/booted" ;;
+    install) test -d "$3/booted" ;;
+    listapps) cat "$HOME/apps" ;;
+    uninstall) rmdir "$3/$4" ;;
+    ui) echo "$5" > "$3/$4" ;;
+    delete) mv "$3" "$HOME/" ;;
+    *) exit 2 ;;
+esac
+if [ "$2" = "${INTERRUPT_AT:-}" ]; then
+    echo "$3" > "$HOME/interrupted"
+    kill "-$INTERRUPT_SIGNAL" "$PPID"
+fi
+""")]:
+            executable = self.home / tool
+            executable.write_text("#!/bin/sh\nset -eu\n" + body)
+            executable.chmod(0o700)
+        env = patch.dict(os.environ, HOME=tmp.name, PATH=tmp.name + os.pathsep + os.environ["PATH"],
+                         GITHUB_STEP_SUMMARY="", HARNESS_SIM_POOL="")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def run_scripts(self, *commands):
+        entries = [dict(name=str(i), dir="pool", run=command, simulator=True)
+                   for i, command in enumerate(commands)]
+        with patch.object(planner, "HARNESSES", entries), patch.object(planner, "CRASH_REPORT_WAIT_SECONDS", 0), \
+                redirect_stdout(io.StringIO()):
+            return planner.main(["run", "--names", *(entry["name"] for entry in entries)])
+
+    def test_reuse_booted_phone_only_after_container_and_ui_reset(self):
+        acquire = 'set -e; id=$(python3 harness/sim-pool.py create Test phone ios); cd "$HOME/devices/$id"; '
+        self.assertEqual(self.run_scripts(
+            acquire + 'mkdir fixture; echo dark > appearance; echo enabled > increase_contrast; '
+                      'echo accessibility-extra-extra-extra-large > content_size; echo "$id" > "$HOME/first"',
+            acquire + 'test "$id" = "$(cat "$HOME/first")"; test -d booted; test ! -d fixture; '
+                      'test "$(cat appearance)" = light; test "$(cat increase_contrast)" = disabled; '
+                      'test "$(cat content_size)" = large'), 0)
+        self.assertEqual(list(self.devices.iterdir()), [])
+
+    def test_distinct_device_types_and_runtimes(self):
+        self.assertEqual(self.run_scripts(*[
+            f'python3 harness/sim-pool.py create Test {profile} >> "$HOME/ids"'
+            for profile in ("phone ios", "tablet ios", "phone newer")
+        ]), 0)
+        self.assertEqual(len(set((self.home / "ids").read_text().splitlines())), 3)
+        self.assertEqual(list(self.devices.iterdir()), [])
+
+    def test_failed_and_interrupted_runs_delete_owned_devices(self):
+        for ending, code in [("exit 1", 1), ("kill -TERM $PPID", 143), ("kill -INT $PPID", 130)]:
+            with self.subTest(ending=ending):
+                self.assertEqual(self.run_scripts(
+                    'python3 harness/sim-pool.py create Test phone ios > "$HOME/id" && ' + ending), code)
+                self.assertTrue((self.home / (self.home / "id").read_text().strip() / "booted").is_dir())
+                self.assertEqual(list(self.devices.iterdir()), [])
+
+    def test_standalone_owns_device_until_release(self):
+        helper = [sys.executable, ROOT / "harness/sim-pool.py"]
+        udid = subprocess.check_output([*helper, "create", "Test", "phone", "ios"], text=True).strip()
+        self.assertTrue((self.devices / udid / "booted").is_dir())
+        subprocess.run([*helper, "release", udid], check=True)
+        self.assertEqual(list(self.devices.iterdir()), [])
+
+    def check_standalone_interruptions(self, phase, commands):
+        source = self.devices / "source"
+        source.mkdir()
+        for command in commands:
+            for signum in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(command=command, signum=signum):
+                    result = subprocess.run([sys.executable, *command], cwd=ROOT, timeout=10,
+                                            env=dict(os.environ, INTERRUPT_AT=phase,
+                                                     INTERRUPT_SIGNAL=signum.name[3:]))
+                    self.assertEqual(result.returncode, 128 + signum)
+                    owned = (self.home / "interrupted").read_text().strip()
+                    self.assertTrue((self.home / owned / "booted").is_dir())
+                    self.assertEqual(list(self.devices.iterdir()), [source])
+                    self.assertEqual(list(source.iterdir()), [])
+
+    def test_standalone_helper_interrupt_during_boot_deletes_only_owned_device(self):
+        self.check_standalone_interruptions("bootstatus", [
+            ["harness/sim-pool.py", "create", "Test", "phone", "ios"],
+            ["harness/sim-pool.py", "clone", "Test", "source"],
+        ])
+
+    def test_standalone_runner_interrupt_after_acquisition_deletes_only_owned_device(self):
+        self.check_standalone_interruptions("install", [
+            ["harness/page-zoom/check.py"],
+            ["harness/player/ipad-check.py", "--screenshots", str(self.home / "frames")],
+        ])
 
 
 class ShardMatrix(unittest.TestCase):
@@ -295,7 +405,7 @@ class ParallelExecution(unittest.TestCase):
         active = set()
         sim_overlaps = []
 
-        def fake_run(command, *, output=None, cancel_event=None):
+        def fake_run(command, *, output=None, cancel_event=None, pool=None):
             with lock:
                 if command.startswith("s") or any(a.startswith("s") for a in active):
                     if active:

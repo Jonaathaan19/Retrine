@@ -63,10 +63,11 @@ _phone_env="$(retrine_find_local "$ROOT" .phone.env || true)"
 PHONE_UDID="${_exported_udid:-${PHONE_UDID-}}"
 PHONE_UDID="$(printf '%s' "${PHONE_UDID%%#*}" | tr -d '[:space:]')"
 unset _exported_udid _phone_env
-cd "$ROOT"
 : "${SIGN_P12:?set SIGN_P12 in .signing.env}" "${SIGN_PROFILE:?set SIGN_PROFILE in .signing.env}" "${SIGN_P12_PASSWORD:?set SIGN_P12_PASSWORD in .signing.env}"
 
 IN="${1:?usage: $0 <ipa or .app folder>}"
+[[ "$IN" = /* ]] || IN="$PWD/$IN"
+cd "$ROOT"
 # A folder is signed where it is, and zsign then re-signs only what changed since its last signing.
 if [ -d "$IN" ]; then SIGNED="$IN"; else SIGNED="${IN%.ipa}-signed.ipa"; fi
 
@@ -77,6 +78,7 @@ command -v zsign >/dev/null || { echo "missing zsign -> brew install zsign" >&2;
 # CFBundleIdentifier, so tapping the lock screen card then asks for a bundle that does not exist and
 # nothing opens. A wildcard App ID needs no rewrite: the entitlement takes the IPA's own bundle id.
 PROFILE_PLIST="$(mktemp)"
+trap 'rm -f "$PROFILE_PLIST"' EXIT
 security cms -D -i "$SIGN_PROFILE" > "$PROFILE_PLIST" 2>/dev/null
 APP_ID="$(plutil -extract Entitlements.application-identifier raw -o - "$PROFILE_PLIST" 2>/dev/null || true)"
 rm -f "$PROFILE_PLIST"

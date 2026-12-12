@@ -89,6 +89,14 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 # already-built objects or when a source file is removed. Tracking the build
 # mode and sorted source list forces a relink from current objects without clean.
 ifeq ($(THEOS_CURRENT_INSTANCE),spotifyglass)
+# A removed Swift source is no longer a prerequisite. Refresh the output map
+# that drives Theos's .swift-stamp and thus the whole-module compile.
+.PHONY: sg-swift-sources
+$(THEOS_OBJ_DIR)/.swift-sources: sg-swift-sources
+	@mkdir -p "$(THEOS_OBJ_DIR)"
+	@printf '%s\n' $(sort $(SWIFT_FILES)) | cmp -s - "$@" || printf '%s\n' $(sort $(SWIFT_FILES)) > "$@"
+$(THEOS_OBJ_DIR)/output-file-map.$(_THEOS_OBJ_FILE_TAG).json: $(THEOS_OBJ_DIR)/.swift-sources
+
 .PHONY: sg-link-mode
 $(THEOS_OBJ_DIR)/.link-mode: sg-link-mode
 	@mkdir -p "$(THEOS_OBJ_DIR)"

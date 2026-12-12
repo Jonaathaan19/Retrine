@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -14,12 +15,8 @@ with tempfile.TemporaryDirectory(prefix="retrine-page-zoom-") as work:
     runtimes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"]))
     runtime = next(r["identifier"] for r in reversed(runtimes["runtimes"])
                    if r["isAvailable"] and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
-    device = subprocess.check_output(["xcrun", "simctl", "create", f"PageZoom-{os.getpid()}",
-                                     "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime],
-                                    text=True).strip()
-    try:
-        subprocess.run(["xcrun", "simctl", "boot", device], check=True)
-        subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True)
+    simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
+    with simulator("create", f"PageZoom-{os.getpid()}", "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime) as device:
         subprocess.run(["xcrun", "simctl", "install", device, str(Path(work) / "PageZoomHarness.app")], check=True)
         for value, verdict in [("YES", "on"), ("NO", "off")]:
             # bootstatus does not warm the first UIKit process. Allow the cold Intel
@@ -30,6 +27,3 @@ with tempfile.TemporaryDirectory(prefix="retrine-page-zoom-") as work:
             print(result.stdout, end="", flush=True)
             if result.returncode or f"PASS page zoom {verdict}:" not in result.stdout:
                 raise SystemExit(f"Page zoom {verdict} failed")
-    finally:
-        subprocess.run(["xcrun", "simctl", "shutdown", device], check=True)
-        subprocess.run(["xcrun", "simctl", "delete", device], check=True)

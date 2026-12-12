@@ -1,8 +1,10 @@
 """Exercise the three native row owners on one disposable device."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 
@@ -34,15 +36,14 @@ def main():
         for page in ("album", "playlist", "artist"):
             run("sh", f"harness/{page}/build.sh",
                 env=dict(os.environ, HARNESS_BUILD_DIR=str(Path(workspace) / page)))
-        device = supplied
-        if not supplied:
+        if supplied:
+            lease = nullcontext(supplied)
+        else:
             inventory = json.loads(run("xcrun", "simctl", "list", "-j", capture_output=True).stdout)
             runtime, phone = simulator_profile(inventory["runtimes"], inventory["devicetypes"])
-            device = run("xcrun", "simctl", "create", "Playing bars", phone, runtime, capture_output=True).stdout.strip()
-        try:
-            if not supplied:
-                run("xcrun", "simctl", "boot", device)
-                run("xcrun", "simctl", "bootstatus", device, "-b")
+            simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
+            lease = simulator("create", "Playing bars", phone, runtime)
+        with lease as device:
             for page in ("playlist", "artist", "album"):
                 run("xcrun", "simctl", "install", device, Path(workspace) / page / f"{page.title()}Harness.app")
                 if page != "artist":
@@ -71,9 +72,6 @@ def main():
                     if result.returncode or f"PASS {page} playing bars" not in result.stdout or "[harness] FAIL" in result.stdout:
                         raise RuntimeError(result.stdout)
                     print(f"PASS {page} playing bars {options}", flush=True)
-        finally:
-            if not supplied:
-                run("xcrun", "simctl", "delete", device)
 
 
 if __name__ == "__main__":

@@ -88,22 +88,28 @@ def wireguard_version(version):
     return "inspected IPA (static evidence only)"
 
 
+def reader(path, stack):
+    if path.is_dir():
+        return lambda name, limit: bounded_file(path / name, limit)
+    archive = stack.enter_context(zipfile.ZipFile(path))
+    return lambda name, limit: bounded_member(archive, "Payload/Spotify.app/" + name, limit)
+
+
 def check_packaged_host(path):
     # Neither qualified distribution host needs any embedded dyld directive.
-    prefix = "Payload/Spotify.app/"
-    with zipfile.ZipFile(path) as archive:
-        info = plistlib.loads(bounded_member(archive, prefix + "Info.plist", MAX_PLIST_BYTES))
-        macho(bounded_member(archive, prefix + info["CFBundleExecutable"], MAX_IMAGE_BYTES), packaged_host=True)
+    with ExitStack() as stack:
+        read_member = reader(Path(path), stack)
+        info = plistlib.loads(read_member("Info.plist", MAX_PLIST_BYTES))
+        executable = info["CFBundleExecutable"]
+        if not executable or Path(executable).name != executable:
+            raise ValueError("Invalid host executable name")
+        macho(read_member(executable, MAX_IMAGE_BYTES), packaged_host=True)
     return {"packaged_host": "no embedded dyld environment"}
 
 
 def scan(path, require_version=None, wireguard_compatible=False):
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix="spotify-transport-") as temp:
-        if path.is_dir():
-            read_member = lambda name, limit: bounded_file(path / name, limit)
-        else:
-            archive = stack.enter_context(zipfile.ZipFile(path))
-            read_member = lambda name, limit: bounded_member(archive, "Payload/Spotify.app/" + name, limit)
+        read_member = reader(path, stack)
         info = plistlib.loads(read_member("Info.plist", MAX_PLIST_BYTES))
         # install.sh signs quick's cached .app in place under the provisioning App ID, so only an IPA input must
         # still carry Spotify's own identifier; the build, UUID and transport checks below apply to both.

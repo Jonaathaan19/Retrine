@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run adaptive player and capsule checks on disposable iPad/iPhone clones."""
+"""Run adaptive player and capsule checks on disposable iPad/iPhone simulators."""
 import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -66,13 +67,10 @@ with tempfile.TemporaryDirectory(prefix="adaptive-player-") as temp:
         env=dict(os.environ, OUT=str(work / "bar"), SIMULATOR="1"))
     devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
     devices = [device for group in devices["devices"].values() for device in group]
+    simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
     for model, prefix in [("iPad Pro 13-inch (M5)", "ipad"), ("iPhone 17 Pro", "iphone")]:
         source = next(device["udid"] for device in devices if device["name"] == model)
-        udid = subprocess.check_output(["xcrun", "simctl", "clone", source, f"Adaptive-{prefix}-{os.getpid()}"],
-                                       text=True).strip()
-        try:
-            run("xcrun", "simctl", "boot", udid)
-            run("xcrun", "simctl", "bootstatus", udid, "-b")
+        with simulator("clone", f"Adaptive-{prefix}-{os.getpid()}", source) as udid:
             run("xcrun", "simctl", "install", udid, str(work / "player/PlayerHarness.app"))
             run("xcrun", "simctl", "install", udid, str(work / "bar/NowPlayingBarCheck.app"))
             cases = [("portrait", {})]
@@ -97,8 +95,3 @@ with tempfile.TemporaryDirectory(prefix="adaptive-player-") as temp:
                 run("xcrun", "simctl", "ui", udid, "content_size", "accessibility-extra-extra-extra-large")
                 scenario(udid, "com.vojta.playerharness", prefix + "-player-accessibility",
                          {"HARNESS_SCENARIO": "adaptive"}, "adaptive checks: PASS")
-        finally:
-            try:
-                run("xcrun", "simctl", "shutdown", udid)
-            finally:
-                run("xcrun", "simctl", "delete", udid)

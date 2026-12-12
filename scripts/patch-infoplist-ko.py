@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Localize overlay permission prompts in all Korean InfoPlist.strings.
 
-Usage: patch-infoplist-ko.py <ipa> <Payload/X.app/> [original-ipa]
+Usage: patch-infoplist-ko.py <ipa|app> <Payload/X.app/> [original-ipa]
 Pass the original IPA after injection: the overlay may already have supplied
 the otherwise absent local-network description in the output's Info.plist.
 Adapted from SUB2-8687/vitrine (GPL-3).
 """
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import plistlib
 import re
@@ -23,19 +24,24 @@ LOCAL_NET = "Spotify Connect 및 Cast에 사용할 주변 스피커와 기기를
 def patch(ipa, app_dir, original):
     if not re.fullmatch(r"Payload/[^/]+\.app/", app_dir):
         raise ValueError("app directory must be Payload/<name>.app/")
-    with zipfile.ZipFile(original) as source:
-        info = plistlib.loads(source.read(f"{app_dir}Info.plist"))
-    with zipfile.ZipFile(ipa) as archive:
-        names = archive.namelist()
-        korean = re.compile(re.escape(app_dir) + r"(ko[^/]*\.lproj)/")
-        targets = sorted({f"{app_dir}{match.group(1)}/InfoPlist.strings"
-                          for name in names if (match := korean.match(name))})
+    with ExitStack() as stack:
+        def root(path):
+            if Path(path).is_dir():
+                return Path(path)
+            return zipfile.Path(stack.enter_context(zipfile.ZipFile(path)), app_dir)
+
+        app = root(ipa)
+        info = plistlib.loads((root(original) / "Info.plist").read_bytes())
+        targets = sorted(d.name for d in app.iterdir()
+                         if d.is_dir() and re.fullmatch(r"ko.*\.lproj", d.name))
         if not targets:
             print("warning: app has no Korean localization; permission prompts unchanged", file=sys.stderr)
             return
         output = {}
-        for member in targets:
-            raw = archive.read(member) if member in names else b""
+        for locale in targets:
+            member = f"{locale}/InfoPlist.strings"
+            path = app / member
+            raw = path.read_bytes() if path.exists() else b""
             binary = raw.startswith(b"bplist")
             if binary:
                 data = plistlib.loads(raw)
@@ -59,12 +65,18 @@ def patch(ipa, app_dir, original):
                 output[member] = ("\n".join(
                     f"{json.dumps(k, ensure_ascii=False)} = {json.dumps(v, ensure_ascii=False)};"
                     for k, v in data.items()) + "\n").encode("utf-8")
-    with tempfile.TemporaryDirectory() as tmp:
+    with ExitStack() as stack:
+        directory = Path(ipa)
+        if not directory.is_dir():
+            tmp = stack.enter_context(tempfile.TemporaryDirectory())
+            directory = Path(tmp, app_dir)
         for member, blob in output.items():
-            path = Path(tmp, member)
+            path = directory / member
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(blob)
-        subprocess.run(["zip", "-q", str(Path(ipa).resolve()), *output], cwd=tmp, check=True)
+        if not Path(ipa).is_dir():
+            subprocess.run(["zip", "-q", str(Path(ipa).resolve()), *(app_dir + m for m in output)],
+                           cwd=tmp, check=True)
     for member in output:
         print(f"    {member}: Korean permission prompts updated")
 

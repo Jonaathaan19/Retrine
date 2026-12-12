@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Album/playlist header integration checks on disposable iPad and iPhone clones."""
+"""Album/playlist header integration checks on disposable iPad and iPhone simulators."""
 import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -52,22 +53,17 @@ def main():
     devices = [d for runtime in devices.values() for d in runtime]
     sources = {name: next(d["udid"] for d in devices if d["name"] == name)
                for name in ("iPad Pro 13-inch (M5)", "iPhone 17 Pro")}
-    clones = []
-    try:
-        with tempfile.TemporaryDirectory(prefix="header-beside-") as temporary:
-            work = Path(temporary)
-            apps = {}
-            for kind in ("album", "playlist"):
-                out = work / kind
-                run("sh", str(ROOT / "harness" / kind / "build.sh"),
-                    env={**os.environ, "HARNESS_BUILD_DIR": str(out)})
-                apps[kind] = out / (kind.title() + "Harness.app")
-            for name, source in sources.items():
-                device = run("xcrun", "simctl", "clone", source, "Headers-" + work.name + "-" + name,
-                             capture_output=True).stdout.strip()
-                clones.append(device)
-                run("xcrun", "simctl", "boot", device)
-                run("xcrun", "simctl", "bootstatus", device, "-b")
+    simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
+    with tempfile.TemporaryDirectory(prefix="header-beside-") as temporary:
+        work = Path(temporary)
+        apps = {}
+        for kind in ("album", "playlist"):
+            out = work / kind
+            run("sh", str(ROOT / "harness" / kind / "build.sh"),
+                env={**os.environ, "HARNESS_BUILD_DIR": str(out)})
+            apps[kind] = out / (kind.title() + "Harness.app")
+        for name, source in sources.items():
+            with simulator("clone", "Headers-" + work.name + "-" + name, source) as device:
                 for kind, app in apps.items():
                     bundle = "com.vojta." + kind + "harness"
                     run("xcrun", "simctl", "install", device, str(app))
@@ -104,11 +100,6 @@ def main():
                     scenario(device, "com.vojta.albumharness",
                              ["cover-beside"], reject=True)
                     print("[harness] PASS mutation: displaced action row rejected")
-                run("xcrun", "simctl", "shutdown", device)
-    finally:
-        for device in clones:
-            # delete accepts a stopped or booted clone, and never targets a source device.
-            run("xcrun", "simctl", "delete", device)
     print("[harness] PASS all cover-beside scenarios")
 
 

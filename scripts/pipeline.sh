@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the spotifyglass tweak and injects it (plus FLEX) into a decrypted Spotify IPA.
 #
-#   scripts/pipeline.sh <decrypted.ipa> [-o out.ipa] [--no-flex] [--require-pixie|--no-pixie] [--install] [--name N] [--icon P.png] [--keep-watch] [--no-plugins] [--clean]
+#   scripts/pipeline.sh <decrypted.ipa> [-o out.ipa|out.app] [--no-flex] [--require-pixie|--no-pixie] [--install] [--name N] [--icon P.png] [--keep-watch] [--no-plugins] [--clean]
 #   Pixie is included by default; omit it with --no-pixie (make: PIXIE=0).
 #   Pixie는 기본으로 포함됩니다. 제외하려면 --no-pixie (make: PIXIE=0)를 쓰세요.
 #
@@ -13,7 +13,7 @@
 #
 # Every icons/NAME.png becomes an alternate icon (icons/README.md).
 #
-# --install hands the result to install.sh (sign with your certificate, push to the plugged-in iPhone).
+# --install signs the folder in place; only an explicit -o *.ipa also builds an archive.
 #
 # The IPA is yours to supply: drop a decrypted Spotify .ipa in ipa/ and the Makefile finds it.
 #
@@ -84,27 +84,11 @@ if [ -n "$ICON" ]; then
     || { echo "cyan has no Pillow for --icon -> uv tool install --force --with pillow 'cyan @ git+https://github.com/asdfzxcvbn/pyzule-rw'" >&2; exit 1; }
 fi
 
-HOST_INFO_PLIST=""
-PIXIE_WORK=""
-cleanup() {
-  if [ -n "$HOST_INFO_PLIST" ]; then rm -f "$HOST_INFO_PLIST"; fi
-  if [ -n "$PIXIE_WORK" ]; then rm -rf "$PIXIE_WORK"; fi
-  return 0
-}
-trap cleanup EXIT
-
-APP_DIR="$(unzip -Z1 "$IN" | grep -oE '^Payload/[^/]+\.app/' | sort -u | head -1)"
-[ -n "$APP_DIR" ] || { echo "no Payload/*.app in $IN" >&2; exit 1; }
-HOST_INFO_PLIST="$(mktemp "$ROOT/out/.info.plist.XXXXXX")"
-unzip -p "$IN" "${APP_DIR}Info.plist" > "$HOST_INFO_PLIST"
-SPOTIFY_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$HOST_INFO_PLIST")"
 # The name carries the mod's version, not Spotify's: it is the one the About page shows and the one
 # worth telling builds apart by. version.txt is read the way tweak/Makefile reads it, so a build from
 # a fork left behind by a release is named for the version it really is.
-OUT="${OUT:-$ROOT/out/${PIXIE_NAME:-retrine-$MOD_VERSION.ipa}}"
-echo "==> Retrine $MOD_VERSION on Spotify $SPOTIFY_VERSION -> $OUT"
-
-if [ "$PIXIE" = 1 ]; then
+if [ -z "$OUT" ] && [ "$INSTALL" = 0 ]; then
+  OUT="$ROOT/out/${PIXIE_NAME:-retrine-$MOD_VERSION.ipa}"
   python3 -B - "$ROOT/NativeDownloads/tools" "$IN" "$OUT" <<'PY'
 import sys
 from pathlib import Path
@@ -112,12 +96,21 @@ sys.path.insert(0, sys.argv[1])
 from build_retrine_9190 import require_separate_output
 require_separate_output(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
 PY
-  # Keep the last complete output intact even if cyan or a later overlay fails.
-  FINAL_OUT="$OUT"
-  mkdir -p "$(dirname "$FINAL_OUT")"
-  PIXIE_WORK="$(mktemp -d "$(dirname "$FINAL_OUT")/.pixie-build.XXXXXX")"
-  OUT="$PIXIE_WORK/retrine-base.ipa"
 fi
+if [[ "$OUT" == *.app && ( -e "$OUT" || -L "$OUT" ) ]]; then
+  echo "app output already exists: $OUT" >&2
+  exit 1
+fi
+PARENT="$(dirname "${OUT:-$ROOT/out/Spotify.app}")"
+mkdir -p "$PARENT"
+WORK="$(mktemp -d "$PARENT/.retrine-build.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+APP="$WORK/Spotify.app"
+APP_DIR="Payload/Spotify.app/"
+HOST_INFO_PLIST="$WORK/Info.plist"
+unzip -p "$IN" "${APP_DIR}Info.plist" > "$HOST_INFO_PLIST"
+SPOTIFY_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$HOST_INFO_PLIST")"
+echo "==> Retrine $MOD_VERSION on Spotify $SPOTIFY_VERSION -> ${OUT:-local install}"
 
 # The flag table is generated rather than committed, so it always matches the IPA being built: again whenever
 # the Spotify it was read from (its first line) is not this one.
@@ -188,7 +181,7 @@ FILES+=("$GROUPS_DYLIB")
 # (Shared/Connect) browses go in after the ones Spotify lists, Spotify's own local network wording
 # is kept where it has one, and an ATS exception is merged under Spotify's own ATS policy rather
 # than replacing it (scripts/merge-overlay.py).
-OVERLAY="$ROOT/out/.overlay.plist"
+OVERLAY="$WORK/overlay.plist"
 python3 -B "$ROOT/scripts/merge-overlay.py" "$ROOT/plist/liquid-glass.plist" "$HOST_INFO_PLIST" "$OVERLAY"
 python3 -B - "$HOST_INFO_PLIST" "$OVERLAY" <<'PY'
 import plistlib, sys
@@ -204,104 +197,76 @@ overlay['CFBundleURLTypes'] = types
 with open(sys.argv[2], 'wb') as f:
     plistlib.dump(overlay, f)
 PY
-rm -f "$HOST_INFO_PLIST"
-HOST_INFO_PLIST=""
 
 echo "==> injecting"
 # -w drops the Watch app: its companion-app key would still name com.spotify.client and block the install.
 WATCH=(-w)
 [ -n "$KEEP_WATCH" ] && WATCH=()
-cyan -i "$IN" -o "$OUT" -f "${FILES[@]}" -l "$OVERLAY" ${BUNDLE_ID:+-b "$BUNDLE_ID"} ${NAME:+-n "$NAME"} ${ICON:+-k "$ICON"} ${WATCH[@]+"${WATCH[@]}"} -s -u --overwrite
-rm -f "$OVERLAY"
+cyan -i "$IN" -o "$APP" -f "${FILES[@]}" -l "$OVERLAY" ${BUNDLE_ID:+-b "$BUNDLE_ID"} ${NAME:+-n "$NAME"} ${ICON:+-k "$ICON"} ${WATCH[@]+"${WATCH[@]}"} -s -u --overwrite
 
 if [ "$WIREGUARD" = 1 ]; then
-  (
-    PATCH="$(mktemp -d)"
-    trap 'rm -rf "$PATCH"' EXIT
-    OUT_ABS="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
-    mkdir -p "$PATCH/${APP_DIR}Frameworks"
-    cp "$ROOT/WireGuard/build/libsgwg.dylib" "$PATCH/${APP_DIR}Frameworks/"
-    cd "$PATCH"
-    zip -q "$OUT_ABS" "${APP_DIR}Frameworks/libsgwg.dylib"
-  )
+  cp "$ROOT/WireGuard/build/libsgwg.dylib" "$APP/Frameworks/"
 fi
 
 if [ -n "$KEEP_WATCH" ]; then
   echo "==> keeping the Watch app, its arm64 build only (untested)"
-  PATCH="$(mktemp -d)"
-  OUT_ABS="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
-  (cd "$PATCH" && unzip -q "$OUT_ABS" "${APP_DIR}Watch/*")
   # The arm64_32 build is still encrypted with the App Store's DRM and could never run; the DRM records go too.
-  find "$PATCH/${APP_DIR}Watch" -type f -perm -u+x | while read -r bin; do
+  find "$APP/Watch" -type f -perm -u+x -print0 | while IFS= read -r -d '' bin; do
     if lipo -archs "$bin" 2>/dev/null | grep -qw arm64_32; then lipo -remove arm64_32 "$bin" -output "$bin"; fi
   done
-  find "$PATCH/${APP_DIR}Watch" -type d -name SC_Info -prune -exec rm -rf {} +
-  zip -q -d "$OUT_ABS" "${APP_DIR}Watch/*" >/dev/null
-  (cd "$PATCH" && zip -q -r "$OUT_ABS" "${APP_DIR}Watch")
-  rm -rf "$PATCH"
+  find "$APP/Watch" -type d -name SC_Info -prune -exec rm -rf {} +
 fi
 # The widget reads the App Group suites; Siri (IntentsExtension) and the notification service sign in
 # with the credentials the app keeps in the keychain (extension/AppGroups/AppGroups.m, issue #60).
 if [ "$NO_PLUGINS" = 1 ]; then
-  bash "$ROOT/scripts/remove-plugins.sh" "$OUT"
+  bash "$ROOT/scripts/remove-plugins.sh" "$APP"
 else
-PATCH="$(mktemp -d)"
-EXT_BINS=()
-for EXT in WidgetExtension IntentsExtension NotificationServiceExtension; do
-  echo "==> loading the App Group shim in $EXT"
-  EXT_BIN="${APP_DIR}PlugIns/$EXT.appex/$EXT"
-  if unzip -l "$OUT" "$EXT_BIN" >/dev/null 2>&1; then
-    unzip -q "$OUT" "$EXT_BIN" -d "$PATCH"
-    "$ROOT/scripts/insert-dylib.py" "$PATCH/$EXT_BIN" @rpath/SpotifyGlassAppGroups.dylib
-    # Fakesigned again with its own entitlements, the way cyan -s left it, for TrollStore.
-    ldid -e "$PATCH/$EXT_BIN" > "$PATCH/ents.plist"
-    ldid -S"$PATCH/ents.plist" "$PATCH/$EXT_BIN"
-    EXT_BINS+=("$EXT_BIN")
-  else
-    echo "    no $EXT.appex in this IPA"
-  fi
-done
-# One zip pass: each update rewrites the whole IPA.
-if [ ${#EXT_BINS[@]} -gt 0 ]; then
-  OUT_ABS="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
-  (cd "$PATCH" && zip -q "$OUT_ABS" "${EXT_BINS[@]}")
-fi
-rm -rf "$PATCH"
-
+  for EXT in WidgetExtension IntentsExtension NotificationServiceExtension; do
+    EXT_BIN="$APP/PlugIns/$EXT.appex/$EXT"
+    if [ -f "$EXT_BIN" ]; then
+      echo "==> loading the App Group shim in $EXT"
+      ldid -e "$EXT_BIN" > "$WORK/ents.plist"
+      "$ROOT/scripts/insert-dylib.py" "$EXT_BIN" @rpath/SpotifyGlassAppGroups.dylib
+      ldid -S"$WORK/ents.plist" "$EXT_BIN"
+    else
+      echo "    no $EXT.appex in this IPA"
+    fi
+  done
 fi
 # Localized InfoPlist.strings wins over the overlay's English permission text.
 echo "==> Korean permission prompts (ko InfoPlist.strings)"
-python3 -B "$ROOT/scripts/patch-infoplist-ko.py" "$OUT" "$APP_DIR" "$IN"
+python3 -B "$ROOT/scripts/patch-infoplist-ko.py" "$APP" "$APP_DIR" "$IN"
 
 if compgen -G "$ROOT/icons/*.png" >/dev/null; then
-  PATCH="$(mktemp -d)"
-  unzip -q "$OUT" "${APP_DIR}Info.plist" -d "$PATCH"
-  "$ROOT/scripts/add-icons.sh" "$PATCH/$APP_DIR"
-  OUT_ABS="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
-  (cd "$PATCH" && zip -q -r "$OUT_ABS" "$APP_DIR")
-  rm -rf "$PATCH"
+  "$ROOT/scripts/add-icons.sh" "$APP"
 fi
 
 if [ -n "${EXT_DIR:-}" ]; then
   echo "==> adding the Live Activity intents to Spotify's App Intents metadata"
-  "$ROOT/scripts/merge-appintents.py" "$OUT" "$APP_DIR" "$EXT_DIR/app/Metadata.appintents"
+  "$ROOT/scripts/merge-appintents.py" "$APP" "$APP_DIR" "$EXT_DIR/app/Metadata.appintents"
 fi
 
 if [ "$PIXIE" = 1 ]; then
   echo "==> adding the guarded Pixie companion"
-  python3 -B "$ROOT/NativeDownloads/tools/build_retrine_9190.py" "$OUT" --output "$PIXIE_WORK/complete.ipa"
-  if [ "$WIREGUARD" = 1 ]; then
-    python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$PIXIE_WORK/complete.ipa" --check-packaged-host
-  fi
-  mv "$PIXIE_WORK/complete.ipa" "$FINAL_OUT"
-  OUT="$FINAL_OUT"
-  rm -rf "$PIXIE_WORK"
-  PIXIE_WORK=""
-  trap - EXIT
-elif [ "$WIREGUARD" = 1 ]; then
-  python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$OUT" --check-packaged-host
+  python3 -B "$ROOT/NativeDownloads/tools/build_retrine_9190.py" "$APP" --in-place
 fi
 
-echo "==> done: $OUT"
-[ "$INSTALL" = 1 ] && exec "$ROOT/scripts/install.sh" "$OUT"
-exit 0
+if [[ -n "$OUT" && "$OUT" != *.app ]]; then
+  PACKAGE=(--package-only --output "$OUT")
+  [ "$WIREGUARD" = 1 ] && PACKAGE+=(--check-packaged-host)
+  python3 -B "$ROOT/NativeDownloads/tools/build_retrine_9190.py" "$APP" "${PACKAGE[@]}"
+else
+  if [ "$WIREGUARD" = 1 ]; then
+    python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$APP" --check-packaged-host
+  fi
+  if [ -n "$OUT" ]; then
+    mv "$APP" "$OUT"
+    APP="$OUT"
+  fi
+fi
+
+echo "==> done: ${OUT:-$APP}"
+if [ "$INSTALL" = 1 ]; then
+  find "$APP" -type d -name SC_Info -prune -exec rm -rf {} +
+  "$ROOT/scripts/install.sh" "$APP"
+fi

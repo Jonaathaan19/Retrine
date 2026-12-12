@@ -12,10 +12,9 @@ OUT=$OUT sh "$HERE/build.sh"
 
 TYPE=$(xcrun simctl list devicetypes | sed -n 's/.*(\(com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro\))$/\1/p' | head -1)
 RUNTIME=$(xcrun simctl list runtimes available | sed -n 's/.* - \(com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*\)$/\1/p' | tail -1)
-UDID=$(xcrun simctl create "TabBarHarness-$$" "$TYPE" "$RUNTIME")
-trap 'xcrun simctl shutdown "$UDID" >/dev/null 2>&1; xcrun simctl delete "$UDID" >/dev/null 2>&1' EXIT
-xcrun simctl boot "$UDID"
-xcrun simctl bootstatus "$UDID" >/dev/null
+UDID=
+trap 'if [ -n "$UDID" ]; then python3 "$HERE/../sim-pool.py" release "$UDID"; fi' EXIT
+UDID=$(python3 "$HERE/../sim-pool.py" create "TabBarHarness-$$" "$TYPE" "$RUNTIME")
 xcrun simctl install "$UDID" "$OUT/TabBarHarness.app"
 
 # A launch that ends itself: the line it must print.

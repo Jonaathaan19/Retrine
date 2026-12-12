@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 
@@ -16,12 +17,9 @@ def run(*args, **kwargs):
 with tempfile.TemporaryDirectory(prefix="retrine-head-teaching-") as output:
     env = dict(os.environ, OUT=output)
     run("sh", str(HERE / "build.sh"), env=env)
-    device = run("xcrun", "simctl", "create", "Retrine teaching check",
-                 "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
-                 "com.apple.CoreSimulator.SimRuntime.iOS-26-5", capture_output=True).stdout.strip()
-    try:
-        run("xcrun", "simctl", "boot", device)
-        run("xcrun", "simctl", "bootstatus", device, "-b", timeout=120)
+    simulator = runpy.run_path(str(HERE.parents[1] / "sim-pool.py"))["simulator"]
+    with simulator("create", "Retrine teaching check", "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+                   "com.apple.CoreSimulator.SimRuntime.iOS-26-5", timeout=120) as device:
         run("xcrun", "simctl", "install", device, output + "/HeadGesturesSim.app")
         for arguments, expected in [((), 0), (("fail-exit",), 1)]:
             launch = run("xcrun", "simctl", "launch", "--wait-for-debugger", device,
@@ -33,6 +31,3 @@ with tempfile.TemporaryDirectory(prefix="retrine-head-teaching-") as output:
             if not re.search(r"exited with status = " + str(expected) + r"\b", result.stdout):
                 raise SystemExit(f"missing actual app exit status {expected}")
             print(f"simulator app exit status {expected} verified", flush=True)
-    finally:
-        run("xcrun", "simctl", "shutdown", device)
-        run("xcrun", "simctl", "delete", device)

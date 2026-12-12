@@ -12,7 +12,7 @@ OWN=""
 # The simulators this check makes are named by this prefix; no other simulator has it.
 PREFIX=RetrineRTLCheck-
 cleanup() {
-    if [ -n "$OWN" ]; then xcrun simctl shutdown "$OWN" >/dev/null 2>&1 || true; xcrun simctl delete "$OWN" || true; fi
+    if [ -n "$OWN" ]; then python3 "$HERE/../sim-pool.py" release "$OWN"; fi
     rm -rf "$OUT"
 }
 trap cleanup EXIT
@@ -65,11 +65,11 @@ if [ -z "$UDID" ]; then
         xcrun simctl shutdown "$stale" >/dev/null 2>&1 || true
         xcrun simctl delete "$stale"
     done
-    OWN=$(xcrun simctl create "$PREFIX$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
+    OWN=$(python3 "$HERE/../sim-pool.py" create "$PREFIX$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
     UDID=$OWN
-    xcrun simctl boot "$UDID"
+else
+    xcrun simctl bootstatus "$UDID" >/dev/null
 fi
-xcrun simctl bootstatus "$UDID" >/dev/null
 xcrun simctl install "$UDID" "$APP"
 status=0
 for direction in ltr rtl; do
@@ -85,5 +85,5 @@ for direction in ltr rtl; do
         status=1
     fi
 done
-xcrun simctl uninstall "$UDID" com.retrine.rtlcheck
+if [ -z "$OWN" ]; then xcrun simctl uninstall "$UDID" com.retrine.rtlcheck; fi
 exit $status

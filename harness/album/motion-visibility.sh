@@ -9,7 +9,7 @@ own=
 prefix=RetrineHeaderMotion-
 cleanup() {
     if [ -n "$bundle" ]; then xcrun simctl uninstall "$sim" "$bundle" || true; fi
-    if [ -n "$own" ]; then xcrun simctl shutdown "$own" >/dev/null 2>&1 || true; xcrun simctl delete "$own"; fi
+    if [ -n "$own" ]; then python3 "$here/sim-pool.py" release "$own"; fi
     rm -rf "$out"
 }
 trap cleanup EXIT
@@ -20,9 +20,8 @@ if [ -z "$sim" ]; then
         xcrun simctl shutdown "${stale#*:}" >/dev/null 2>&1 || true
         xcrun simctl delete "${stale#*:}"
     done
-    own=$(xcrun simctl create "$prefix$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
+    own=$(python3 "$here/sim-pool.py" create "$prefix$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)
     sim=$own
-    xcrun simctl bootstatus "$sim" -b
 fi
 python=${MOTION_PIXELS_PYTHON:-python3}
 "$python" "$here/album/motion-pixels.py" fixture "$out"

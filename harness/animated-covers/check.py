@@ -5,6 +5,7 @@ from pathlib import Path
 import platform
 import plistlib
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -133,10 +134,8 @@ if __name__ == "__main__":
             run(build(Path(d), host=True))
             sys.exit(0)
         app = build(Path(d))
-        device = run("xcrun", "simctl", "create", "CoverElection", "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
-                     capture_output=True, text=True).stdout.strip()
-        try:
-            run("xcrun", "simctl", "bootstatus", device, "-b")
+        simulator = runpy.run_path(str(root / "harness/sim-pool.py"))["simulator"]
+        with simulator("create", "CoverElection", "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro") as device:
             run("xcrun", "simctl", "install", device, app)
             from PIL import Image
             with subprocess.Popen(["python3", root / "harness/sim-launch.py", "--live", device, "app.retrine.harness.extra-covers"],
@@ -156,6 +155,3 @@ if __name__ == "__main__":
                 finally:
                     if launch.poll() is None:
                         launch.terminate()
-        finally:
-            run("xcrun", "simctl", "shutdown", device)
-            run("xcrun", "simctl", "delete", device)

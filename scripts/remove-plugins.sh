@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Remove every PlugIns/ directory and .appex bundle from an IPA, before signing.
 # Adapted from SUB2-8687/vitrine (GPL-3).
-# Usage: bash scripts/remove-plugins.sh <app.ipa>
+# Usage: bash scripts/remove-plugins.sh <app.ipa|folder.app>
 set -euo pipefail
 
 IPA="${1:-}"
-[ -n "$IPA" ] && [ -f "$IPA" ] || { echo "usage: $0 <app.ipa>" >&2; exit 1; }
+if [ -d "$IPA" ] && [ -f "$IPA/Info.plist" ] && [[ "${IPA%/}" == *.app ]]; then
+  find "$IPA" \( -name PlugIns -o -name '*.appex' \) -prune -exec rm -rf {} +
+  exit 0
+fi
+[ -f "$IPA" ] || { echo "usage: $0 <app.ipa|folder.app>" >&2; exit 1; }
 python3 -B - "$IPA" <<'PY'
 from pathlib import Path
 import re
