@@ -2358,6 +2358,8 @@ static void checkAskModeMigration(void) {
     CHECK(SGInt(SGKeyLyricsAskMode, 1) == 1 && [SGLyricsOrder() isEqual:expected]);
     [defaults removeObjectForKey:SGKeyLyricsAskMode];
     [defaults removeObjectForKey:SGKeyLyricsTypeFirst];
+    NSString *const kLegacyMusixmatch = @"spotifyglass.musixmatchLyrics";
+    NSString *const kLegacyNetEase = @"spotifyglass.neteaseWordTiming";
     [defaults setObject:@YES forKey:kLegacyMusixmatch];
     [defaults setObject:@YES forKey:kLegacyNetEase];
     SGLyricsMigrateLegacyKeys();

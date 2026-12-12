@@ -166,7 +166,7 @@ static void clearProbeDefaults(void) { [probeDefaults removePersistentDomainForN
 @end
 #define NSURLSession TransportSession
 #import "Shared/LyricsSources/SGBoundedRequest.m"
-#import "transport.inc"
+#import "Shared/LyricsSources/LyricsTransport.inc"
 #import "Shared/LyricsSources/Bugs.m"
 // NetEase has its own 3-second request policy.
 #define kTimeout kNetEaseTimeout

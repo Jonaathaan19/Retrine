@@ -16,14 +16,7 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$(xc
 "$BUILD/check" "$@"
 fi
 # Compile the real shared JSON transport without the unrelated keeper/UI implementation.
-python3 - "$LS/LyricsSources.m" "$BUILD/transport.inc" <<'PY'
-import pathlib, sys
-text = pathlib.Path(sys.argv[1]).read_text()
-start = text.index("#pragma mark - the requests the sources share")
-end = text.index("void SGLyricsPageLines", start)
-pathlib.Path(sys.argv[2]).write_text(text[start:end])
-PY
-xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -g -Wall -I"$SRC" -I"$BUILD" -DSG_VERSION=\"0.0.0\" \
+xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -g -Wall -I"$SRC" -DSG_VERSION=\"0.0.0\" \
     "$HERE/transport-check.m" "$LS/LyricsRequest.m" "$LS/LyricsHosts.m" "$LS/QQMusic.m" "$LS/SongMatch.m" "$LS/LrcLib.m" "$LS/Lyricsfile.m" "$LS/LyricsPlus.m" "$LS/Genie.m" "$LS/Alsong.m" "$LS/Genius.m" "$LS/Unison.m" "$LS/BiniLyrics.m" "$LS/SGTTML.m" "$LS/TTMLResult.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     -framework UIKit -framework Foundation -framework NaturalLanguage -lz -o "$BUILD/transport-check"
 "$BUILD/transport-check"

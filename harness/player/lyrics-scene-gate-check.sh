@@ -190,6 +190,8 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -Wall -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
     "$OUT/LyricsPage.m" "$OUT/PlayerLyricLine.m" "$OUT/PlayerLyricsGate.m" "$OUT/KaraokeGate.m" \
     "$HERE/lyrics-scene-gate-check.m" \
+    $( [ -f "$SRC/Redesigned/Lyrics/SGRKaraokeLayout.m" ] && echo "$SRC/Redesigned/Lyrics/SGRKaraokeLayout.m" ) \
+    $( [ -f "$SRC/Redesigned/Lyrics/SGRKaraokeRows.m" ] && echo "$SRC/Redesigned/Lyrics/SGRKaraokeRows.m" ) \
     "$SRC/Redesigned/Lyrics/LyricsText.m" "$SRC/Redesigned/Lyrics/LyricsLook.m" \
     "$SRC/Redesigned/Lyrics/LyricsStyle.m" "$SRC/Redesigned/Lyrics/SGRSingButton.m" \
     "$SRC/Redesigned/Lyrics/MeaningSheet.m" "$SRC/Redesigned/Lyrics/AutoTranslatorName.m" \
